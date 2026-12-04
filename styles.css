@@ -358,6 +358,13 @@ body.ready #dock { opacity: 1; }
 .rw:hover { color: #6d3813; border-bottom-color: #6d3813; background: #ece2cd; }
 .rw:focus-visible { outline: 2px solid #a05c2c; outline-offset: 2px; }
 #readView.hl-off .rw { color: inherit; font-weight: inherit; border-bottom-color: transparent; background: none; }
+/* metindeki hedef olmayan kelimeler: tıklanınca anlam + telaffuz */
+.wd { cursor: pointer; border-radius: 3px; transition: background-color 0.15s; }
+.wd:hover { background: #ece2cd; }
+#wordTooltip .tip-w { font-weight: 800; }
+#wordTooltip .tip-pos { margin-left: 6px; font: 700 9.5px/1.6 var(--font-b); text-transform: uppercase; letter-spacing: 0.07em; color: #ffd98a; }
+#wordTooltip .tip-t { display: block; margin-top: 3px; }
+#wordTooltip .tip-none { color: rgba(255, 250, 240, 0.62); font-style: italic; font-weight: 500; }
 .read-src {
   margin-top: 48px; padding-top: 16px; border-top: 1px solid #ddd5c4;
   text-align: center; font: italic 500 11.5px/1.7 Georgia, serif; color: #8a8272;

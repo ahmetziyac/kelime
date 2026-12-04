@@ -382,7 +382,7 @@ function renderRead() {
   $('#readTitle').textContent = R.title;
   $('#readRunTitle').textContent = R.title;
   const map = new Map(), phrases = [];
-  UNITS[u].forEach(([w, , tr], i) => { if (w.includes(' ')) phrases.push({ w, tr, i }); else map.set(stem(w), { w, tr, i }); });
+  UNITS[u].forEach(([w, pos, tr], i) => { if (w.includes(' ')) phrases.push({ w, tr, pos, i }); else map.set(stem(w), { w, tr, pos, i }); });
   let hl = 0;
   const html = R.paras.map(p => {
     let t = escHtml(p);
@@ -394,13 +394,15 @@ function renderRead() {
     });
     t = t.replace(TOKRE, tok => {
       const hit = map.get(stem(tok));
-      if (!hit) return tok;
-      hl++;
-      return rwBtn(hit.w, tok, hit.tr);
+      if (hit) {
+        hl++;
+        return rwBtn(hit.w, tok, hit.tr, hit.pos);
+      }
+      return wdSpan(tok);            // hedef olmayan kelime de tıklanabilir
     });
     t = t.replace(PHRE, (_, pi, si) => {
       hl++;
-      return rwBtn(phrases[+pi].w, escHtml(saved[+si]), phrases[+pi].tr);
+      return rwBtn(phrases[+pi].w, escHtml(saved[+si]), phrases[+pi].tr, phrases[+pi].pos);
     });
     return '<p>' + t + '</p>';
   }).join('');
@@ -413,22 +415,43 @@ function renderRead() {
   const wc = R.paras.join(' ').split(/\s+/).length;
   $('#readStats').textContent = R.paras.length + ' paragraf · ~' + wc + ' kelime · ' + hl + ' vurgulu hedef kelime';
   body.querySelectorAll('.rw').forEach(b => {
-    b.onclick = () => {
-      if (wordTipPinned === b) { hideWordTooltip(); return; }
-      showWordTooltip(b, true);
-      sfx.tick();
-    };
     b.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch' && store.read.hl) showWordTooltip(b); });
     b.addEventListener('pointerleave', () => scheduleWordTooltipHide());
     b.addEventListener('focus', () => showWordTooltip(b));
     b.addEventListener('blur', () => scheduleWordTooltipHide(0));
   });
+  // tek dinleyici: hedef kelime de olsa sıradan kelime de olsa aynı davranış
+  // tıkla → anlamı göster + telaffuzu oku
+  body.onclick = e => {
+    const el = e.target.closest('.rw, .wd');
+    if (!el || !el.dataset.w) return;
+    if (wordTipPinned === el) { hideWordTooltip(); return; }
+    showWordTooltip(el, true);
+    unlock(); trySpeak(el.dataset.w);
+    sfx.tick();
+  };
   $('#readView').scrollTop = 0;
 }
 const PH = (pi, si) => String.fromCharCode(1) + pi + ':' + si + String.fromCharCode(1);
 const PHRE = new RegExp(String.fromCharCode(1) + '(\\d+):(\\d+)' + String.fromCharCode(1), 'g');
 const TOKRE = /[A-Za-z][A-Za-z']*/g;
-const rwBtn = (w, txt, tr) => '<button type="button" class="rw" data-w="' + escHtml(w) + '" data-meaning="' + escHtml(tr) + '" aria-describedby="wordTooltip">' + txt + '</button>';
+const rwBtn = (w, txt, tr, pos) => '<button type="button" class="rw" data-w="' + escHtml(w) + '" data-meaning="' + escHtml(tr) + '"' + (pos ? ' data-pos="' + escHtml(pos) + '"' : '') + ' aria-describedby="wordTooltip">' + txt + '</button>';
+const wdSpan = (txt) => '<span class="wd" data-w="' + escHtml(txt) + '">' + txt + '</span>';
+
+// metindeki herhangi bir kelimenin anlamını bulmak için 600 hedef kelimelik sözlük
+const DICT = new Map();
+UNITS.forEach((u, ui) => u.forEach(w => {
+  const rec = { w: w[0], pos: w[1], tr: w[2], unit: ui };
+  const exact = w[0].toLowerCase();
+  if (!DICT.has(exact)) DICT.set(exact, rec);
+  const s = '=' + stem(w[0]);
+  if (!DICT.has(s)) DICT.set(s, rec);
+}));
+function lookup(word) {
+  const k = String(word || '').toLowerCase().replace(/['\u2019]s$/, '');
+  if (!k) return null;
+  return DICT.get(k) || DICT.get('=' + stem(k)) || null;
+}
 
 let wordTipTimer = 0, wordTipTrigger = null, wordTipPinned = null;
 function hideWordTooltip() {
@@ -462,18 +485,25 @@ function placeWordTooltip(b) {
   tip.style.setProperty('--arrow-x', Math.round(Math.max(12, Math.min(r.left + r.width / 2 - left, t.width - 12))) + 'px');
   tip.dataset.side = side;
 }
-function showWordTooltip(b, pin = false) {
-  if (mode !== 'read' || !b.dataset.meaning) return;
+function showWordTooltip(el, pin = false) {
+  if (mode !== 'read' || !el?.dataset?.w) return;
   clearTimeout(wordTipTimer);
-  wordTipTrigger = b;
-  wordTipPinned = pin ? b : null;
+  wordTipTrigger = el;
+  wordTipPinned = pin ? el : null;
+  const word = el.dataset.w;
+  const rec = el.dataset.meaning ? { tr: el.dataset.meaning, pos: el.dataset.pos || '' } : lookup(word);
   const tip = $('#wordTooltip');
-  tip.innerHTML = `<span class="tip-t">${escHtml(b.dataset.meaning)}</span><button type="button" class="tip-speak" aria-label="Kelimeyi oku">${SPEAK_ICON}</button>`;
-  tip.querySelector('.tip-speak').onclick = e => { e.stopPropagation(); unlock(); trySpeak(b.dataset.w); };
+  const posTxt = rec?.pos ? POS_TR[rec.pos] || rec.pos : '';
+  tip.innerHTML =
+    `<span class="tip-w">${escHtml(word)}</span>` +
+    (posTxt ? `<span class="tip-pos">${escHtml(posTxt)}</span>` : '') +
+    `<button type="button" class="tip-speak" aria-label="${escHtml(word)} kelimesini oku">${SPEAK_ICON}</button>` +
+    `<span class="tip-t${rec?.tr ? '' : ' tip-none'}">${escHtml(rec?.tr || 'sözlükte yok · sesli okuyabilirsin')}</span>`;
+  tip.querySelector('.tip-speak').onclick = e => { e.stopPropagation(); unlock(); trySpeak(word); };
   tip.style.left = '0px'; tip.style.top = '0px';
   tip.hidden = false;
   tip.style.visibility = 'hidden';
-  placeWordTooltip(b);
+  placeWordTooltip(el);
   tip.style.visibility = 'visible';
 }
 
