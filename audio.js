@@ -1,5 +1,5 @@
 // Sentezlenmiş ses motoru — tüm sesler görünür olaylara bağlıdır.
-let ctx = null, master = null, ambient = null, enabled = true;
+let ctx = null, master = null, ambient = null, speech = null, enabled = true;
 
 function ensure() {
   if (ctx) return true;
@@ -9,6 +9,11 @@ function ensure() {
   master = ctx.createGain();
   master.gain.value = enabled ? 0.9 : 0;
   master.connect(ctx.destination);
+  // Telaffuz ayrı bir kazançtan geçer: "Ses" anahtarı ortam/efekt sesini kapatır,
+  // kelime okumasını kapatmaz (öğrenci kelimeyi duymak için tıklar).
+  speech = ctx.createGain();
+  speech.gain.value = 1;
+  speech.connect(ctx.destination);
   return true;
 }
 
@@ -88,13 +93,16 @@ export function stopSpeech() {            // çalan konuşmayı kes
   curSrc = null;
 }
 function playBuffer(buf) {
-  return new Promise((resolve, reject) => {
+  return new Promise(async (resolve, reject) => {
     try { curSrc?.stop(); } catch (e) { /* zaten durmuş */ }
     curSrc = null;
-    if (ctx.state === 'suspended') ctx.resume();
+    // Otomatik oynatma kısıtı yüzünden bağlam askıda kalabilir; ses başlamadan önce aç.
+    if (ctx.state !== 'running') {
+      try { await ctx.resume(); } catch (e) { /* kullanıcı hareketi yok */ }
+    }
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.connect(master);
+    src.connect(speech || master);
     src.onended = () => { if (curSrc === src) curSrc = null; resolve(); };
     src.onerror = reject;
     curSrc = src;

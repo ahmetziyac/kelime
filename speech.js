@@ -6,7 +6,7 @@
 //
 // Sunucu tarafı: worker/ (bkz. worker/README.md)
 // Günlük üretim sınırı sunucuda uygulanır (IP başına); burada yalnızca bilgi amaçlı tutulur.
-import { playWav, playPcm, stopSpeech } from './audio.js?v=8';
+import { playWav, playPcm, stopSpeech } from './audio.js?v=9';
 
 const K_VOICE = 'ky-gemini-voice';
 const K_AUTO = 'ky-gemini-auto';

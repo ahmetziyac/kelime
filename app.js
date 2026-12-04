@@ -1,8 +1,8 @@
 import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
 import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js';
-import { unlock, setEnabled, sfx } from './audio.js?v=8';
-import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES } from './speech.js?v=9';
+import { unlock, setEnabled, sfx } from './audio.js?v=9';
+import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES } from './speech.js?v=10';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
