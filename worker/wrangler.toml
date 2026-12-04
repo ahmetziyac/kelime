@@ -1,0 +1,29 @@
+# Cloudflare Worker ayarları — Kelime Yörüngesi ses aracısı
+#
+# Deploy:
+#   1) npm install
+#   2) npx wrangler login
+#   3) npx wrangler kv namespace create RATE   → dönen id'yi aşağıya yaz (yorumu aç)
+#   4) npx wrangler secret put GEMINI_KEY      → api-key.txt içeriğini yapıştır
+#   5) npx wrangler deploy
+#
+# GEMINI_KEY secret olarak durur; ne depoya ne tarayıcıya gider.
+
+name = "kelime-tts"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Özel alan adı: deploy sırasında DNS kaydı ve TLS sertifikası otomatik oluşur.
+routes = [
+  { pattern = "tts.diltura.com", custom_domain = true }
+]
+
+[observability]
+enabled = true
+
+# IP başına ve site geneli günlük kota için KV.
+# `npx wrangler kv namespace create RATE` çıktısındaki id'yi yazıp aşağıdaki iki satırın
+# yorumunu kaldır. Bağlı değilse worker çalışır ama kota uygulanmaz (üretimde açık tut).
+# [[kv_namespaces]]
+# binding = "RATE"
+# id = "<KV_NAMESPACE_ID>"

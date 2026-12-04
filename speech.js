@@ -1,28 +1,25 @@
-// Gemini TTS ile kelime telaffuzu ve kitap metni okuma.
-// Birincil yol: Interactions API + gemini-3.8-flash-lite-tts (unary → WAV, 24 kHz mono).
-// Yedek yol: eski generateContent + gemini-2.5-flash-preview-tts (ham PCM L16).
-// Üretim başına ücretlendirilebilir; otomatik okuma varsayılan olarak kapalıdır.
+// Gemini TTS — seslendirme bir sunucu aracısından (Cloudflare Worker) geçer.
 //
-// Anahtar sırası: kişisel anahtar (localStorage, kontrol paneli) → uygulama anahtarı.
-// Uygulama anahtarı `api-key.txt` dosyasından okunur; bu dosya .gitignore'dadır, depoya gönderilmez.
-// Uygulama anahtarıyla her cihazda günlük üretim sınırı uygulanır: DAILY_LIMIT.
-import { playWav, playPcm, stopSpeech } from './audio.js?v=7';
+// API anahtarı tarayıcıya hiçbir zaman inmez: istemci yalnızca metin ve ses adı gönderir,
+// gerçek Google çağrısını Worker kendi secret'ıyla yapar. Sayfa kaynağında, localStorage'da
+// veya ağ trafiğinde anahtar bulunmaz.
+//
+// Sunucu tarafı: worker/ (bkz. worker/README.md)
+// Günlük üretim sınırı sunucuda uygulanır (IP başına); burada yalnızca bilgi amaçlı tutulur.
+import { playWav, playPcm, stopSpeech } from './audio.js?v=8';
 
-const K_KEY = 'ky-gemini-key';
 const K_VOICE = 'ky-gemini-voice';
 const K_AUTO = 'ky-gemini-auto';
-const K_LIMIT = 'ky-gemini-limit';
 
-const URL_INTERACTIONS = 'https://generativelanguage.googleapis.com/v1beta/interactions';
-const URL_GEN = m => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
-const MODEL = 'gemini-3.8-flash-lite-tts';
-const MODEL_FALLBACK = 'gemini-2.5-flash-preview-tts';
+const PROXY_PROD = 'https://tts.diltura.com/tts';
+const PROXY_DEV = 'http://127.0.0.1:8787/tts';
 
-const STYLE_WORD = 'clear and natural, moderate pace';
-const STYLE_TEXT = 'read aloud clearly and naturally, moderate pace, like an audiobook narrator';
+// yerelde açıkken (python -m http.server / Vite) aracının dev kopyasına git
+const isLocal = /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(location.hostname);
+const TTS_URL = isLocal ? PROXY_DEV : PROXY_PROD;
+const HEALTH_URL = TTS_URL.replace(/\/tts$/, '/health');
 
-const DEFAULT_KEY_URL = new URL('api-key.txt', import.meta.url);
-export const DAILY_LIMIT = 120;   // uygulama anahtarıyla günde en fazla ses üretimi (cihaz başına)
+export let DAILY_LIMIT = 80;     // sunucudaki IP kotasıyla aynı; /health ve yanıt başlıkları günceller
 
 // aistudio dokümanındaki hazır stüdyo sesleri (2026-10 itibarıyla aynı adlar geçerli)
 export const VOICES = [
@@ -30,134 +27,70 @@ export const VOICES = [
   ['Fenrir', 'Excitable'], ['Leda', 'Youthful'], ['Aoede', 'Breezy'], ['Sulafat', 'Warm']
 ];
 
-let key = localStorage.getItem(K_KEY) || '';
 let voice = localStorage.getItem(K_VOICE) || 'Kore';
 let auto = localStorage.getItem(K_AUTO) === '1';
-let defaultKey = '';               // api-key.txt içeriği
+let left = DAILY_LIMIT;          // kalan üretim (sunucudan gelen son değer)
 
-let listener = null;          // durum bildirimi: 'busy' | 'idle'
+let listener = null;             // durum bildirimi: 'busy' | 'idle'
 export const onTts = fn => { listener = fn; };
 
-const cache = new Map();      // 'w|voice|word' → {kind, data, rate}
-const inflight = new Map();   // aynı metin için eşzamanlı istekleri birleştir
+const cache = new Map();         // 'w|voice|word' → {kind, data, rate}
+const inflight = new Map();      // aynı metin için eşzamanlı istekleri birleştir
 const CACHE_MAX = 40;
-const passageCache = new Map();   // metin için ayrı, küçük önbellek (WAV'lar büyük)
+const passageCache = new Map();  // metin için ayrı, küçük önbellek (WAV'lar büyük)
 const PASSAGE_CACHE_MAX = 6;
 
-// uygulama anahtarı: proje kökündeki api-key.txt (yoksa yok sayılır; kişisel anahtar bundan önce gelir)
+// aracı ayakta mı — uygulama açılışında bir kez sorulur
 export const ttsReady = (async () => {
   try {
-    const res = await fetch(DEFAULT_KEY_URL, { cache: 'no-store' });
-    if (res.ok) {
-      const t = await res.text();
-      defaultKey = t.split('\n').map(s => s.trim()).find(s => s && !s.startsWith('#')) || '';
-    }
-  } catch (e) { /* api-key.txt okunamadı */ }
+    const res = await fetch(HEALTH_URL, { cache: 'no-store' });
+    if (!res.ok) return false;
+    const j = await res.json();
+    if (Number.isFinite(j.limit)) { DAILY_LIMIT = j.limit; left = j.limit; }
+    return !!j.ok;
+  } catch (e) {
+    return false;               // aracıya ulaşılamıyor
+  }
 })();
 
-export const getKey = () => key || defaultKey;   // etkin anahtar
-export const getOwnKey = () => key;              // yalnızca kullanıcının kendi anahtarı
-export const hasOwnKey = () => !!key;
-export const hasDefaultKey = () => !!defaultKey;
+export const ttsLeft = () => left;
 export const getVoice = () => voice;
 export const getAuto = () => auto;
-export function setKey(v) {
-  key = (v || '').trim();
-  if (key) localStorage.setItem(K_KEY, key); else localStorage.removeItem(K_KEY);
-}
 export function setVoice(v) { voice = v; localStorage.setItem(K_VOICE, v); }
 export function setAuto(v) { auto = !!v; localStorage.setItem(K_AUTO, v ? '1' : '0'); }
 
-async function errFrom(res) {
-  let msg = 'HTTP ' + res.status;
-  try {
-    let j = await res.json();
-    if (Array.isArray(j)) j = j[0]; // googleapis bazı hataları dizi içinde döndürüyor
-    msg = j?.error?.message || msg;
-  } catch (e) { /* gövde JSON değil */ }
-  return msg;
-}
-
-// ── günlük kullanım sınırı (uygulama anahtarı; cihaz başına) ──
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-function loadUsed() {
-  try { const s = JSON.parse(localStorage.getItem(K_LIMIT)); if (s?.day === today() && Number.isFinite(s.n)) return s.n; } catch (e) { /* bozuk kayıt */ }
-  return 0;
-}
-export function ttsLeft() { return key ? Infinity : Math.max(0, DAILY_LIMIT - loadUsed()); }
-function checkCredit() {
-  if (key) return;              // kendi anahtarın → kendi Google kotası
-  if (!defaultKey) return;      // anahtar yok → zaten 'nokey'
-  if (loadUsed() >= DAILY_LIMIT) { const e = new Error(`Günlük ses üretim limiti doldu (${DAILY_LIMIT}) — yarın yenilenir`); e.code = 'limit'; throw e; }
-}
-function addCredit() { if (!key && defaultKey) localStorage.setItem(K_LIMIT, JSON.stringify({ day: today(), n: loadUsed() + 1 })); }
-
-// yeni Interactions API — unary istek, WAV döner
-async function fetchWav(text, passage) {
-  const res = await fetch(URL_INTERACTIONS, {
+// ── aracı çağrısı ──
+async function requestAudio(text, passage) {
+  const res = await fetch(TTS_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': getKey() },
-    body: JSON.stringify({
-      model: MODEL,
-      input: [{
-        type: 'user_input',
-        content: [{
-          type: 'text',
-          text,
-          annotations: [{ type: 'speech_metadata', style: passage ? STYLE_TEXT : STYLE_WORD }]
-        }]
-      }],
-      response_format: { type: 'audio', mime_type: 'audio/wav' },
-      generation_config: { speech_config: [{ voice }] }
-    })
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, passage: !!passage, voice })
   });
+
+  const limitHdr = Number(res.headers.get('X-TTS-Limit'));
+  if (Number.isFinite(limitHdr) && limitHdr > 0) DAILY_LIMIT = limitHdr;
+  const leftHdr = res.headers.get('X-TTS-Left');
+  if (leftHdr != null && Number.isFinite(Number(leftHdr))) left = Number(leftHdr);
+
   if (!res.ok) {
-    const msg = await errFrom(res);
-    const e = new Error(msg);
-    // model bu anahtarda yoksa eski yolu dene
-    if (res.status === 404 || /model/i.test(msg)) e.fallback = true;
-    throw e;
+    let msg = 'HTTP ' + res.status, code = 'upstream';
+    try {
+      const j = await res.json();
+      msg = j.error || msg;
+      code = j.code || code;
+    } catch (e) { /* gövde JSON değil */ }
+    const err = new Error(msg);
+    err.code = res.status === 429 ? 'limit' : code;
+    throw err;
   }
-  const j = await res.json();
-  let data = null;
-  for (const st of j.steps || []) for (const c of st.content || []) if (c.type === 'audio' && c.data) data = c.data;
-  if (!data && j.output_audio?.data) data = j.output_audio.data;
-  if (!data) throw new Error('Ses verisi gelmedi');
-  return { kind: 'wav', data };
-}
 
-// eski generateContent yolu — ham L16 PCM döner
-async function fetchPcm(text, passage) {
-  const res = await fetch(URL_GEN(MODEL_FALLBACK), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': getKey() },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: passage ? `Read the following English text aloud clearly and naturally, at a moderate pace:\n\n${text}` : `Say the English word clearly and naturally: ${text}` }] }],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } }
-      }
-    })
-  });
-  if (!res.ok) throw new Error(await errFrom(res));
   const j = await res.json();
-  const part = (j.candidates?.[0]?.content?.parts || []).find(p => p.inlineData?.data);
-  if (!part) throw new Error('Ses verisi gelmedi');
-  const rate = Number((part.inlineData.mimeType || '').match(/rate=(\d+)/)?.[1] || 24000);
-  return { kind: 'l16', data: part.inlineData.data, rate };
-}
-
-async function fetchAudio(text, passage) {
-  if (!getKey()) { const e = new Error('anahtar yok'); e.code = 'nokey'; throw e; }
-  checkCredit();
-  try {
-    const r = await fetchWav(text, passage);
-    addCredit();
-    return r;
-  } catch (e) {
-    if (e.fallback) { const r = await fetchPcm(text, passage); addCredit(); return r; }
-    throw e;
+  if (!j?.data) {
+    const err = new Error('Ses verisi gelmedi');
+    err.code = 'upstream';
+    throw err;
   }
+  return j;
 }
 
 async function getAudio(text, passage) {
@@ -167,7 +100,7 @@ async function getAudio(text, passage) {
   let item = store.get(ck);
   if (item) return item;
   if (inflight.has(ck)) return inflight.get(ck);
-  const p = fetchAudio(text, passage).then(r => {
+  const p = requestAudio(text, passage).then(r => {
     store.set(ck, r);
     while (store.size > (passage ? PASSAGE_CACHE_MAX : CACHE_MAX)) store.delete(store.keys().next().value);
     return r;
@@ -182,19 +115,25 @@ async function playItem(item) {
     try { await playWav(item.data); }
     catch (e) { await playPcm(item.data, 24000); } // başlık biçimi ters giderse ham PCM dene
   } else {
-    await playPcm(item.data, item.rate);
+    await playPcm(item.data, item.rate || 24000);
   }
 }
 
+async function ensureReady() {
+  if (await ttsReady) return;
+  const err = new Error('Seslendirme sunucusuna ulaşılamadı');
+  err.code = 'nokey';
+  throw err;
+}
+
 export async function speakWord(word, { silent = false } = {}) {
-  await ttsReady;
-  if (!getKey()) {
+  if (!(await ttsReady)) {
     if (silent) return;
-    const e = new Error('anahtar yok');
-    e.code = 'nokey';
-    throw e;
+    const err = new Error('Seslendirme sunucusuna ulaşılamadı');
+    err.code = 'nokey';
+    throw err;
   }
-  stopPassage();                       // kelime okuması süren metin okumasını kes
+  stopPassage();                  // kelime okuması süren metin okumasını kes
   listener?.('busy');
   try {
     const item = await getAudio(word, false);
@@ -219,13 +158,24 @@ export async function speakPassage(paras, { onParagraph } = {}) {
   let threw = null;
   listener?.('busy');
   try {
-    await ttsReady;
-    if (tok !== passageToken) return;
-    if (!getKey()) { const e = new Error('anahtar yok'); e.code = 'nokey'; throw e; }
-    for (let i = 0; i < parts.length; i++) {
+    // uzun paragrafı sunucunun metin sınırına göre böl (900 karakter)
+    const chunks = [];
+    for (const p of parts) {
+      if (p.length <= 850) { chunks.push(p); continue; }
+      const sentences = p.match(/[^.!?]+[.!?]*\s*/g) || [p];
+      let buf = '';
+      for (const s of sentences) {
+        if ((buf + s).length > 850 && buf) { chunks.push(buf.trim()); buf = s; }
+        else buf += s;
+      }
+      if (buf.trim()) chunks.push(buf.trim());
+    }
+
+    await ensureReady();
+    for (let i = 0; i < chunks.length; i++) {
       if (tok !== passageToken) return;
-      onParagraph?.(i);
-      const item = await getAudio(parts[i], true);
+      onParagraph?.(Math.min(i, parts.length - 1));
+      const item = await getAudio(chunks[i], true);
       if (tok !== passageToken) return;
       await playItem(item);
       if (tok !== passageToken) return;   // konuşma kestiyse sıradakine geçme

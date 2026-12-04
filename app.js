@@ -1,8 +1,8 @@
 import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
 import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js';
-import { unlock, setEnabled, sfx } from './audio.js?v=7';
-import { speakWord, speakPassage, stopPassage, onTts, getOwnKey, setKey, getVoice, setVoice, getAuto, setAuto, VOICES, hasOwnKey, hasDefaultKey, ttsReady, DAILY_LIMIT } from './speech.js?v=8';
+import { unlock, setEnabled, sfx } from './audio.js?v=8';
+import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES } from './speech.js?v=9';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -540,20 +540,16 @@ function bindControls() {
     el.onchange = () => { store.settings[key] = el.checked; scene.setSettings({ [key]: el.checked }); save(); sfx.tick(); };
   }
   // telaffuz (Gemini)
-  const ttsKeyEl = $('#ctlTtsKey'), ttsVoiceEl = $('#ctlTtsVoice'), ttsAutoEl = $('#ctlTtsAuto');
+  const ttsVoiceEl = $('#ctlTtsVoice'), ttsAutoEl = $('#ctlTtsAuto');
   ttsVoiceEl.innerHTML = VOICES.map(([n, d]) => `<option value="${n}">${n} · ${d}</option>`).join('');
-  ttsKeyEl.value = getOwnKey(); ttsVoiceEl.value = getVoice(); ttsAutoEl.checked = getAuto();
-  ttsKeyEl.onchange = () => { setKey(ttsKeyEl.value); ttsKeyEl.value = getOwnKey(); updateKeyHint(); sfx.tick(); };
+  ttsVoiceEl.value = getVoice(); ttsAutoEl.checked = getAuto();
   ttsVoiceEl.onchange = () => { setVoice(ttsVoiceEl.value); sfx.tick(); };
   ttsAutoEl.onchange = () => { setAuto(ttsAutoEl.checked); sfx.tick(); };
-  $('#ctlTtsClear').onclick = () => { setKey(''); ttsKeyEl.value = ''; updateKeyHint(); toast(hasDefaultKey() ? 'Kişisel anahtar silindi · uygulama anahtarı kullanılacak' : 'Gemini anahtarı silindi'); };
-  updateKeyHint();
   $('#ctlTtsTest').onclick = () => {
     unlock();
     const word = scene?.focusIndex != null ? ringForMode()[scene.focusIndex].entry[0] : 'orbit';
     trySpeak(word);
   };
-  ttsReady.then(updateKeyHint);
   $('#ctlReset').onclick = () => {
     store.settings = { ...DEFAULT_SETTINGS }; save(); applyTheme();
     scene.setSettings({ ...DEFAULT_SETTINGS }); syncControls(); sfx.focus(); toast('Ayarlar sıfırlandı');
@@ -588,14 +584,6 @@ function bindControls() {
     rebuildRing(); updateStreakChip(); toast('İlerleme sıfırlandı');
   };
 }
-// telaffuz anahtarı durum bilgisi
-const KEY_HINT_LINK = '<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>';
-function updateKeyHint() {
-  const el = $('#ttsKeyHint'); if (!el) return;
-  if (hasOwnKey()) el.innerHTML = KEY_HINT_LINK + ' · kişisel anahtarın bu cihazda saklanır · üretim başına ücretlenebilir';
-  else if (hasDefaultKey()) el.textContent = `Uygulama anahtarı kullanılıyor · günde en fazla ${DAILY_LIMIT} ses üretimi (bu cihazda) · kendi anahtarını girebilirsin`;
-  else el.innerHTML = KEY_HINT_LINK + ' · cihazda saklanır, üretim başına ücretlenebilir';
-}
 
 function syncControls() {
   const s = store.settings;
@@ -622,8 +610,8 @@ function toast(msg) {
 // ── telaffuz (Gemini TTS) ──
 const SPEAK_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>';
 function ttsError(e) {
-  if (e.code === 'nokey') toast('Gemini anahtarı yok — Kontrol panelinde "Telaffuz" bölümüne anahtarını gir');
-  else if (e.code === 'limit') toast(e.message);
+  if (e.code === 'limit') toast(e.message);
+  else if (e.code === 'nokey') toast('Seslendirme sunucusuna ulaşılamadı — bağlantını kontrol edip yeniden dene');
   else toast('Telaffuz hatası: ' + e.message);
 }
 async function trySpeak(word, silent = false) {

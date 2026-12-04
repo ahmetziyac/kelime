@@ -3,3 +3,8 @@
 
 # Gemini TTS anahtarı — bu dosya asla depoya gönderilmez (halka açık depo + canlı site)
 api-key.txt
+
+# yerel araç zinciri
+worker/node_modules/
+worker/.dev.vars
+worker/.wrangler/

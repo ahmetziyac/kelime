@@ -1,0 +1,3 @@
+# Yerel geliştirme için örnek dosya — gerçek dosya adı .dev.vars (gitignore'da).
+# İçeriği proje kökündeki api-key.txt'ten kopyala.
+GEMINI_KEY=AIza...
