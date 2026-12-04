@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Kelime Yörüngesi — 3D Kelime Çalışması</title>
+<meta name="description" content="4000 Essential English Words 6 · Three.js ile 3D yörüngede Leitner kartları, test ve istatistik">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='6' fill='%2345d8ff'/%3E%3Cellipse cx='16' cy='16' rx='14' ry='6' fill='none' stroke='%23ffb648' stroke-width='2' transform='rotate(-20 16 16)'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css?v=6">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+</head>
+<body data-mode="orbit" data-theme="gece">
+
+<canvas id="scene"></canvas>
+<div id="vignette"></div>
+<div id="grain"></div>
+
+<header id="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+      <circle cx="16" cy="16" r="5.5" fill="var(--accent)"/>
+      <ellipse cx="16" cy="16" rx="14" ry="6" fill="none" stroke="var(--accent2)" stroke-width="1.6" transform="rotate(-20 16 16)"/>
+      <circle cx="27" cy="11" r="2.4" fill="var(--accent3)"/>
+    </svg>
+    <div>
+      <b>Kelime <i>Yörüngesi</i></b>
+      <small>4000 Essential Words · Kitap 6</small>
+    </div>
+  </div>
+
+  <nav id="modes" aria-label="Modlar">
+    <button data-mode="orbit" class="active">Yörünge</button>
+  </nav>
+
+  <div class="top-right">
+    <span id="streakChip" title="Çalışma serisi"></span>
+    <button id="soundBtn" class="icon-btn" aria-label="Sesi kapat"></button>
+    <button id="wordsBtn" class="icon-btn" title="Kelime listesi" aria-label="Kelime listesi">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg>
+    </button>
+    <button id="unitsBtn" class="pill-btn">
+      <svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></svg>
+      <span>Üniteler</span>
+    </button>
+  </div>
+</header>
+
+<aside id="controlPanel" aria-label="Görünüm kontrolleri">
+  <div class="cp-head"><b>Kontrol</b><span>canlı ayarlar</span></div>
+  <div class="cp-body">
+    <div class="switch-row"><span>Otomatik dönüş</span><label class="switch"><input type="checkbox" id="ctlAuto"><i></i></label></div>
+    <div class="ctl"><label>Dönüş hızı <output id="ctlSpeedVal"></output></label><input type="range" id="ctlSpeed" min="0" max="2" step="0.1"></div>
+    <div class="ctl"><label>Parçacıklar <output id="ctlParticlesVal"></output></label><input type="range" id="ctlParticles" min="0" max="2000" step="100"></div>
+    <div class="ctl"><label>Parlam <output id="ctlBloomVal"></output></label><input type="range" id="ctlBloom" min="0" max="1.5" step="0.05"></div>
+    <div class="ctl"><label>Yörünge yarıçapı <output id="ctlRadiusVal"></output></label><input type="range" id="ctlRadius" min="5" max="9" step="0.1"></div>
+    <div class="ctl"><label>Kamera uzaklığı <output id="ctlDistVal"></output></label><input type="range" id="ctlDist" min="8" max="20" step="0.1"></div>
+    <div class="ctl"><label>Sis <output id="ctlFogVal"></output></label><input type="range" id="ctlFog" min="0" max="0.05" step="0.001"></div>
+    <div class="ctl-row">
+      <div class="ctl"><label>Tema</label>
+        <select id="ctlTheme">
+          <option value="gece">Gece Yörüngesi</option>
+          <option value="safak">Şafak</option>
+          <option value="orman">Orman</option>
+          <option value="gunbatimi">Gün Batımı</option>
+        </select>
+      </div>
+      <div class="ctl"><label>Kalite</label>
+        <select id="ctlQuality">
+          <option value="low">Düşük</option>
+          <option value="med">Orta</option>
+          <option value="high">Yüksek</option>
+        </select>
+      </div>
+    </div>
+    <div class="switch-row"><span>Izgara</span><label class="switch"><input type="checkbox" id="ctlGrid"><i></i></label></div>
+    <div class="cp-sep"></div>
+    <div class="cp-section">Telaffuz · Gemini TTS</div>
+    <div class="switch-row"><span>Odağa alınca oku</span><label class="switch"><input type="checkbox" id="ctlTtsAuto"><i></i></label></div>
+    <div class="ctl"><label>Ses</label><select id="ctlTtsVoice"></select></div>
+    <div class="ctl"><label for="ctlTtsKey">Gemini API anahtarı</label>
+      <input type="password" id="ctlTtsKey" class="cp-input" placeholder="AIza…" autocomplete="off" spellcheck="false">
+      <span class="cp-hint"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> · cihazda saklanır, üretim başına ücretlenebilir</span>
+    </div>
+    <div class="cp-actions">
+      <button id="ctlTtsTest" class="act-btn primary">Örnek oku</button>
+      <button id="ctlTtsClear" class="act-btn">Anahtarı sil</button>
+    </div>
+    <div class="cp-sep"></div>
+    <div class="cp-actions">
+      <button id="ctlReset" class="act-btn">Sıfırla</button>
+      <button id="ctlRandom" class="act-btn primary">Rastgele</button>
+      <button id="ctlExport" class="act-btn">Dışa aktar</button>
+      <button id="ctlWipe" class="act-btn danger">İlerlemeyi sil</button>
+    </div>
+  </div>
+</aside>
+
+<div id="dock">
+  <section id="studyDock" class="dock-card" hidden>
+    <div class="sess-top">
+      <span class="st-box" id="studyBox"></span>
+      <span class="st-count" id="studyCount">1 / 20</span>
+    </div>
+    <div class="bar"><i id="studyBar"></i></div>
+    <p class="hint" id="studyHint"></p>
+    <button id="studyFlipBtn" class="big-btn" style="width:100%">Kartı çevir</button>
+    <div id="gradeRow" hidden>
+      <button id="againBtn" class="grade-btn bad">↺ Tekrar</button>
+      <button id="knowBtn" class="grade-btn ok">✓ Biliyorum</button>
+    </div>
+    <div class="dock-actions" style="margin-top:10px">
+      <button id="endSessionBtn" class="ghost-btn" style="font-size:12px;padding:7px 12px">Oturumu bitir</button>
+    </div>
+  </section>
+
+  <section id="quizDock" class="dock-card" hidden>
+    <div class="sess-top">
+      <span class="st-label">Kelime testi</span>
+      <span class="st-box" id="quizScore">0 doğru</span>
+      <span class="st-count" id="quizCount">1 / 10</span>
+    </div>
+    <div class="bar"><i id="quizBar"></i></div>
+    <p class="hint" id="quizHint"></p>
+    <div id="quizOptions"></div>
+  </section>
+</div>
+
+<section id="statsView" hidden>
+  <div class="stats-head"><h2>İlerleme Panosu</h2><span id="stTotal"></span></div>
+  <div class="stat-cards">
+    <div class="stat-card c1"><b id="stLearned">0</b><span>Öğrenilen</span></div>
+    <div class="stat-card c2"><b id="stDue">0</b><span>Bugün tekrar</span></div>
+    <div class="stat-card c3"><b id="stStreak">0</b><span>Gün serisi</span></div>
+    <div class="stat-card c4"><b id="stAcc">0%</b><span>Doğruluk</span></div>
+  </div>
+  <div class="charts">
+    <div class="chart-box"><h3>Leitner kutuları</h3><canvas id="boxChart"></canvas></div>
+    <div class="chart-box"><h3>Son 7 gün · tekrar</h3><canvas id="weekChart"></canvas></div>
+  </div>
+  <p class="ug-title">Ünite ustalığı — tıkla ve yörüngeye git</p>
+  <div id="unitGrid"></div>
+</section>
+
+<section id="readView" hidden>
+  <div class="book-bar">
+    <button id="readExit" class="book-btn" title="Yörüngeye dön (Esc)">← <span class="book-exit-txt">Yörünge</span></button>
+    <div class="book-run"><span id="readUnitNo"></span><span class="book-run-title" id="readRunTitle"></span></div>
+    <div class="book-tools">
+      <button id="readPrev" class="book-btn icon" aria-label="Önceki ünite">‹</button>
+      <button id="readNext" class="book-btn icon" aria-label="Sonraki ünite">›</button>
+      <span class="book-sep"></span>
+      <button id="fontMinus" class="book-btn icon" aria-label="Yazıyı küçült">A−</button>
+      <span id="fontVal">18</span>
+      <button id="fontPlus" class="book-btn icon" aria-label="Yazıyı büyüt">A+</button>
+      <span class="book-sep"></span>
+      <label class="book-hl" title="Hedef kelimeleri vurgula"><input type="checkbox" id="readHl" checked><i></i></label>
+      <button id="readWordsBtn" class="book-btn" aria-label="Kelime listesi"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg><span class="book-words-txt">Kelimeler</span></button>
+    </div>
+  </div>
+  <div class="book-page">
+    <header class="book-chapter">
+      <span class="book-kicker">4000 Essential English Words 6</span>
+      <h2 id="readTitle"></h2>
+      <div class="book-rule"></div>
+      <p class="book-meta" id="readStats"></p>
+    </header>
+    <article id="readBody" lang="en"></article>
+    <footer class="read-src">Metin: <i>4000 Essential English Words 6</i> · Compass Publishing — kullanıcının kendi kitabından kişisel çalışma kopyası. Türkçe anlamlar ve örnekler bu uygulamaya özgündür.</footer>
+  </div>
+</section>
+
+<div id="wordTooltip" role="tooltip" lang="tr" hidden></div>
+
+<div id="scrim"></div>
+
+<aside id="unitsDrawer" class="drawer" aria-label="Üniteler">
+  <div class="drawer-head">
+    <div><h2>Üniteler</h2><span class="sub">30 ünite · 600 kelime</span></div>
+    <button class="icon-btn drawer-close" aria-label="Kapat">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div class="scope-row">
+      <span>Çalışma kapsamı: <b id="scopeLabel"></b></span>
+      <button id="scopeAll" class="mini-btn">Tümü</button>
+      <button id="scopeClear" class="mini-btn">Sadece aktif</button>
+    </div>
+    <div id="unitsGrid"></div>
+  </div>
+</aside>
+
+<aside id="wordDrawer" class="drawer" aria-label="Kelime listesi">
+  <div class="drawer-head">
+    <div><h2>Kelime Listesi</h2><span class="sub">ara · tıkla · yörüngede gör</span></div>
+    <button class="icon-btn drawer-close" aria-label="Kapat">✕</button>
+  </div>
+  <div class="drawer-body">
+    <input id="wordSearch" type="search" placeholder="Kelime ya da Türkçe anlam ara…">
+    <div id="wordList"></div>
+  </div>
+</aside>
+
+<div id="summaryOverlay" class="overlay" hidden>
+  <div class="overlay-card">
+    <h3 id="sumTitle"></h3>
+    <div id="sumBody"></div>
+    <div class="overlay-actions">
+      <button id="sumAgain" class="big-btn">Yeni oturum</button>
+      <button id="sumClose" class="ghost-btn">Yörüngeye dön</button>
+    </div>
+  </div>
+</div>
+
+<div id="quizOverlay" class="overlay" hidden>
+  <div class="overlay-card">
+    <div id="quizResultBody"></div>
+    <div class="overlay-actions">
+      <button id="quizRetry" class="big-btn">Tekrar dene</button>
+      <button id="quizClose" class="ghost-btn">Yörüngeye dön</button>
+    </div>
+  </div>
+</div>
+
+<button id="speakFab" class="speak-fab" aria-label="Odaktaki kelimeyi oku" hidden>
+  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
+</button>
+
+<div id="toast" role="status"></div>
+<div id="keyHint"><kbd>boşluk</kbd> çevir · <kbd>←</kbd><kbd>→</kbd> gezin · <kbd>S</kbd> oku · <kbd>M</kbd> ses · sürükle &amp; tekerlek: kamera</div>
+
+<div id="loading">
+  <div>
+    <div class="load-orbit"><i></i><i></i><b></b></div>
+    <p>Yörünge kuruluyor…</p>
+  </div>
+</div>
+
+<script type="module" src="app.js?v=7"></script>
+</body>
+</html>
