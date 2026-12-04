@@ -609,3 +609,10 @@ body.tts-busy .speak-fab, body.tts-busy .wr-speak, body.tts-busy .tip-speak {
 #readBody p { transition: opacity 0.3s, background-color 0.3s; }
 #readBody p.speaking { background: #e7dcc6; box-shadow: 0 0 0 7px #e7dcc6; border-radius: 4px; }
 body.read-listening #readBody p:not(.speaking) { opacity: 0.5; }
+
+/* ── düz kart sırası: halka ayarları panelde gizlenir ── */
+body.row-layout .orbit-only { display: none; }
+
+/* anlam sunucudan gelene kadar kısa bir bekleme yazısı */
+#wordTooltip .tip-load { animation: tipPulse 1s ease-in-out infinite; }
+@keyframes tipPulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }

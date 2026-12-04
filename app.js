@@ -3,6 +3,7 @@ import { READINGS } from './passages.js';
 import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js';
 import { unlock, setEnabled, sfx } from './audio.js?v=9';
 import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES } from './speech.js?v=10';
+import { fetchMeaning, cachedMeaning } from './define.js?v=1';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -427,7 +428,6 @@ function renderRead() {
     if (!el || !el.dataset.w) return;
     if (wordTipPinned === el) { hideWordTooltip(); return; }
     showWordTooltip(el, true);
-    unlock(); trySpeak(el.dataset.w);
     sfx.tick();
   };
   $('#readView').scrollTop = 0;
@@ -491,20 +491,58 @@ function showWordTooltip(el, pin = false) {
   wordTipTrigger = el;
   wordTipPinned = pin ? el : null;
   const word = el.dataset.w;
-  const rec = el.dataset.meaning ? { tr: el.dataset.meaning, pos: el.dataset.pos || '' } : lookup(word);
+  const rec = el.dataset.meaning
+    ? { tr: el.dataset.meaning, pos: el.dataset.pos || '' }
+    : (lookup(word) || cachedMeaning(word));
+  paintWordTooltip(el, word, rec);
+  if (!rec) autoDefine(el, word);
+}
+
+// tooltip gövdesini çizer; rec yoksa sırasıyla "aranıyor" / "bulunamadı" yazar
+function paintWordTooltip(el, word, rec, done = !!rec) {
   const tip = $('#wordTooltip');
   const posTxt = rec?.pos ? POS_TR[rec.pos] || rec.pos : '';
+  const text = rec?.tr || (done ? 'anlam bulunamadı' : 'anlam aranıyor…');
   tip.innerHTML =
     `<span class="tip-w">${escHtml(word)}</span>` +
     (posTxt ? `<span class="tip-pos">${escHtml(posTxt)}</span>` : '') +
     `<button type="button" class="tip-speak" aria-label="${escHtml(word)} kelimesini oku">${SPEAK_ICON}</button>` +
-    `<span class="tip-t${rec?.tr ? '' : ' tip-none'}">${escHtml(rec?.tr || 'sözlükte yok · sesli okuyabilirsin')}</span>`;
+    `<span class="tip-t${rec?.tr ? '' : ' tip-none'}${done ? '' : ' tip-load'}">${escHtml(text)}</span>`;
   tip.querySelector('.tip-speak').onclick = e => { e.stopPropagation(); unlock(); trySpeak(word); };
   tip.style.left = '0px'; tip.style.top = '0px';
   tip.hidden = false;
   tip.style.visibility = 'hidden';
   placeWordTooltip(el);
   tip.style.visibility = 'visible';
+}
+
+// sözlükte olmayan kelime için sunucudan anlam ister
+async function autoDefine(el, word) {
+  const trigger = el;
+  const rec = await fetchMeaning(word, sentenceAround(el));
+  // kullanıcı başka kelimeye geçtiyse eski isteğin sonucunu yazma
+  if (wordTipTrigger !== trigger || $('#wordTooltip').hidden) return;
+  paintWordTooltip(trigger, word, rec, true);
+}
+
+// kelimenin içinde geçtiği cümleyi bulur (anlam bağlamı için)
+function sentenceAround(el) {
+  const p = el.closest('p');
+  if (!p) return '';
+  const full = p.textContent || '';
+  let idx = 0;
+  try {
+    const r = document.createRange();
+    r.selectNodeContents(p);
+    r.setEndBefore(el);
+    idx = r.toString().length;
+  } catch (e) { idx = full.indexOf(el.dataset.w || ''); }
+  if (idx < 0) return '';
+  let start = 0, end = full.length;
+  for (let i = Math.min(idx, full.length - 1); i >= 0; i--) if (/[.!?]/.test(full[i])) { start = i + 1; break; }
+  for (let i = idx; i < full.length; i++) if (/[.!?]/.test(full[i])) { end = i + 1; break; }
+  const s = full.slice(start, end).replace(/\s+/g, ' ').trim();
+  return s.length > 300 ? s.slice(0, 300) : s;
 }
 
 // ── kelime çekmecesi ──

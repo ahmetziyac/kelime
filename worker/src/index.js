@@ -26,6 +26,9 @@ const IP_DAILY = 80;         // aynı IP'den günde en fazla ses üretimi
 const GLOBAL_DAILY = 1500;   // sitenin tamamı için günlük üst sınır (maliyet freni)
 const MAX_BODY = 4096;       // istek gövdesi üst sınırı (bayt)
 
+const IP_DEFINE = 600;       // aynı IP'den günde en fazla sözlük sorgusu
+const GLOBAL_DEFINE = 6000;  // sözlük için günlük üst sınır
+
 const VOICES = new Set(['Kore', 'Puck', 'Zephyr', 'Charon', 'Fenrir', 'Leda', 'Aoede', 'Sulafat']);
 
 const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
@@ -160,6 +163,54 @@ async function synth(env, text, passage, voice) {
   }
 }
 
+// ── sözlük: listede olmayan kelimeler için kısa Türkçe karşılık ──
+const DEFINE_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
+
+async function translateWord(env, word, sentence) {
+  const prompt = [
+    'Sen İngilizce öğrenen Türkler için kısa bir sözlüksün.',
+    `Kelime: "${word}"`,
+    sentence ? `Geçtiği cümle (sadece bağlam, çevirme): "${sentence}"` : '',
+    'Cümleyi çevirme. Sadece bu kelimenin sözlük karşılığını yaz.',
+    'Fiilse mastar hâliyle anlam ver: store → depolamak, saklamak.',
+    'Yanıt SADECE şu biçimde tek satır olsun: tur|anlam',
+    'tur: isim, fiil, sıfat, zarf, edat veya deyim.',
+    'tur ile anlam birbirine uysun: isim dediysen sadece isim karşılığını yaz.',
+    'anlam en fazla 4 kelimelik Türkçe karşılık olsun, açıklama ekleme.'
+  ].filter(Boolean).join('\n');
+
+  let lastErr = null;
+  for (const model of DEFINE_MODELS) {
+    try {
+      const res = await fetch(URL_GEN(model), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 60 }
+        })
+      });
+      if (!res.ok) { lastErr = new TtsError(await errText(res), 'upstream', 502); continue; }
+      const j = await res.json();
+      const raw = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(' ').trim();
+      const [posRaw, ...rest] = raw.split('|');
+      const tr = rest.join('|').trim().replace(/^["'“]|["'”]$/g, '').replace(/\.$/, '').trim();
+      if (!tr) { lastErr = new TtsError('Anlam alınamadı', 'upstream', 502); continue; }
+      return { pos: (posRaw || '').trim().toLowerCase(), tr };
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new TtsError('Anlam alınamadı', 'upstream', 502);
+}
+
+function parseDefine(raw) {
+  let j;
+  try { j = JSON.parse(raw); } catch (e) { throw new TtsError('Gövde JSON değil', 'input', 400); }
+  const word = typeof j?.word === 'string' ? j.word.trim().replace(/[^A-Za-z'’-]/g, '') : '';
+  if (!word || word.length > 40) throw new TtsError('Kelime geçersiz', 'input', 400);
+  const sentence = typeof j?.sentence === 'string' ? j.sentence.slice(0, 300) : '';
+  return { word, sentence };
+}
+
 function parseBody(raw) {
   let j;
   try { j = JSON.parse(raw); } catch (e) { throw new TtsError('Gövde JSON değil', 'input', 400); }
@@ -187,6 +238,52 @@ export default {
         globalLeft: Math.max(0, GLOBAL_DAILY - used),
         day
       }, 200, cors);
+    }
+
+    // ── sözlük ucu ──
+    if (url.pathname === '/define') {
+      if (request.method !== 'POST') return json({ error: 'Yalnızca POST', code: 'method' }, 405, cors);
+      if (!isAllowedOrigin(origin)) return json({ error: 'Bu kaynaktan izin yok', code: 'origin' }, 403, cors);
+      if (!env.GEMINI_KEY) return json({ error: 'Sunucuda anahtar tanımlı değil', code: 'nokey' }, 503, cors);
+
+      let input;
+      try {
+        const raw = await request.text();
+        if (raw.length > MAX_BODY) throw new TtsError('İstek gövdesi çok büyük', 'input', 413);
+        input = parseDefine(raw);
+      } catch (e) {
+        return json({ error: e.message, code: e.code || 'input' }, e.status || 400, cors);
+      }
+
+      const cacheKey = `def:${input.word.toLowerCase()}`;
+      try {
+        let cached = null;
+        try { cached = env.RATE ? await env.RATE.get(cacheKey, 'json') : null; } catch (e) { /* KV okunamadı: devam */ }
+        if (cached?.tr) return json(cached, 200, cors);
+
+        const day = dayKey();
+        const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+        let globalUsed = 0, ipUsed = 0;
+        try {
+          globalUsed = await readCount(env, `allD:${day}`);
+          ipUsed = await readCount(env, `ipD:${ip}:${day}`);
+        } catch (e) { /* kotasız devam */ }
+        if (globalUsed >= GLOBAL_DEFINE) {
+          return json({ error: 'Bugünlük sözlük kotası doldu — yarın yenilenir', code: 'limit' }, 429, cors);
+        }
+        if (ipUsed >= IP_DEFINE) {
+          return json({ error: 'Günlük sözlük sınırına ulaştın — yarın yenilenir', code: 'limit' }, 429, cors);
+        }
+
+        const out = await translateWord(env, input.word, input.sentence);
+        // kota sayımı ve önbellek yazımı başarısız olsa da cevabı döndür
+        bump(env, `ipD:${ip}:${day}`).catch(() => {});
+        bump(env, `allD:${day}`).catch(() => {});
+        if (env.RATE) env.RATE.put(cacheKey, JSON.stringify(out), { expirationTtl: 15552000 }).catch(() => {});
+        return json(out, 200, cors);
+      } catch (e) {
+        return json({ error: e.message || 'Anlam alınamadı', code: e.code || 'upstream' }, e.status || 502, cors);
+      }
     }
 
     if (url.pathname !== '/tts') {

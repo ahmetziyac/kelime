@@ -183,7 +183,10 @@ export async function createScene(canvas, initialSettings) {
   let elevCur = 2.4, elevTarget = 2.4;
   let lookCur = 0.5, lookTarget = 0.5;
   let radiusCur = S.radius, radiusTarget = S.radius;
-  let ringAngle = 0, ringTarget = 0, ringVel = 0;
+  let ringVel = 0;
+  // düz kart sırası: kartlar yan yana dizilir, odaklanan kart ortaya kayar
+  const ROW_GAP = 2.62;
+  let rowShift = 0, rowShiftTarget = 0;
   let focusIndex = null, flipped = false, flipCur = 0;
   let dragging = false, moved = 0, lastX = 0, lastY = 0;
   let hoverIndex = null;
@@ -223,7 +226,7 @@ export async function createScene(canvas, initialSettings) {
   const coreLight = new THREE.PointLight(new THREE.Color(T.accent), 50, 40); coreLight.position.set(0, 1, 0); scene.add(coreLight);
 
   // core
-  const coreGroup = new THREE.Group(); coreGroup.position.y = 0.4; scene.add(coreGroup);
+  const coreGroup = new THREE.Group(); coreGroup.position.y = 0.4; coreGroup.visible = false; scene.add(coreGroup);
   const coreMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(T.accent), emissive: new THREE.Color(T.accent), emissiveIntensity: 1.5, roughness: 0.3, metalness: 0.5 });
   const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.02, 1), coreMat);
   coreGroup.add(core);
@@ -275,7 +278,7 @@ export async function createScene(canvas, initialSettings) {
   let grid = null;
   function buildGrid() {
     if (grid) { scene.remove(grid); grid.geometry.dispose(); grid.material.dispose(); }
-    grid = new THREE.PolarGridHelper(S.radius + 3, 12, 6, 64, new THREE.Color(T.accent), new THREE.Color(T.bg2));
+    grid = new THREE.GridHelper(64, 32, new THREE.Color(T.accent), new THREE.Color(T.bg2));
     grid.position.y = -1.95;
     grid.material.transparent = true; grid.material.opacity = 0.35;
     grid.visible = S.grid;
@@ -306,7 +309,6 @@ export async function createScene(canvas, initialSettings) {
     focusIndex = null; flipped = false; flipCur = 0;
     const n = list.length;
     list.forEach((item, i) => {
-      const theta = (i / n) * Math.PI * 2;
       const holder = new THREE.Group();
       const pivot = new THREE.Group();
       holder.add(pivot);
@@ -317,20 +319,12 @@ export async function createScene(canvas, initialSettings) {
       const back = new THREE.Mesh(cardGeo, bm); back.rotation.y = Math.PI; back.position.z = -0.012;
       front.userData.index = i; back.userData.index = i;
       pivot.add(front, back);
-      holder.rotation.y = theta;
-      holder.userData = { theta, born: elapsed + i * 0.045, lift: 0, shake: 0, out: 0, scale: 1, pop: 0 };
+      holder.rotation.y = 0;
+      holder.userData = { slot: i, born: elapsed + i * 0.045, lift: 0, shake: 0, out: 0, scale: 1, pop: 0 };
       ring.add(holder);
-      cards.push({ holder, pivot, front, back, item, theta });
+      cards.push({ holder, pivot, front, back, item });
     });
-    ringTarget = nearestAngle(ringTarget, 0);
-  }
-
-  function nearestAngle(current, want) {
-    const two = Math.PI * 2;
-    let d = (want - current) % two;
-    if (d > Math.PI) d -= two;
-    if (d < -Math.PI) d += two;
-    return current + d;
+    rowShift = rowShiftTarget = 0;
   }
 
   function refreshBoxes(boxFn) {
@@ -346,21 +340,22 @@ export async function createScene(canvas, initialSettings) {
   function applyFraming() {
     const portrait = canvas.clientWidth / canvas.clientHeight < 0.8;
     if (focusIndex != null) {
-      distTarget = radiusTarget + (portrait ? 8.95 : 7.55);
-      elevTarget = 1.2;
-      lookTarget = portrait ? -2.2 : -1.6;
+      distTarget = portrait ? 10.6 : 8.6;
+      elevTarget = 0.9;
+      lookTarget = 0.35;
     } else {
       distTarget = portrait ? Math.max(S.dist, 16) : S.dist;
       elevTarget = 2.4;
-      lookTarget = portrait ? -2.6 : 0.5;
+      lookTarget = 0.5;
     }
-    onWheel(distTarget);
+    // odak uzaklığı kullanıcı ayarına yazılmasın; sadece genel görünümü bildir
+    if (focusIndex == null) onWheel(distTarget);
   }
 
   function focus(i) {
     focusIndex = i;
     flipped = false;
-    if (i != null) ringTarget = nearestAngle(ringTarget, -cards[i].theta);
+    if (i != null) rowShiftTarget = (i - (cards.length - 1) / 2) * ROW_GAP;
     applyFraming();
     onFlip(false);
   }
@@ -478,8 +473,8 @@ export async function createScene(canvas, initialSettings) {
       moved += Math.abs(dx) + Math.abs(dy);
       lastX = ev.clientX; lastY = ev.clientY;
       if (moved > 4) {
-        ringTarget -= dx * 0.0052;
-        ringVel = -dx * 0.0052;
+        rowShiftTarget -= dx * 0.022;
+        ringVel = -dx * 0.022;
         elevTarget = THREE.MathUtils.clamp(elevTarget + dy * 0.012, 0.4, 7);
         if (focusIndex != null && moved > 30) { focusIndex = null; applyFraming(); }
       }
@@ -509,10 +504,12 @@ export async function createScene(canvas, initialSettings) {
     const dt = Math.min(clock.getDelta(), 0.05);
     elapsed += dt;
 
-    if (S.autoRotate && focusIndex == null && !dragging) ringTarget += S.speed * dt * 0.12;
-    if (!dragging && Math.abs(ringVel) > 0.0001) { ringTarget += ringVel; ringVel *= 0.92; }
-    ringAngle += (ringTarget - ringAngle) * Math.min(1, dt * 6);
-    ring.rotation.y = ringAngle;
+    // kart sırası: yatay kaydırma (odak veya sürükleme)
+    if (!dragging && Math.abs(ringVel) > 0.0001) { rowShiftTarget += ringVel; ringVel *= 0.92; }
+    const rowMax = Math.max(0, (cards.length - 1) / 2) * ROW_GAP;
+    rowShiftTarget = THREE.MathUtils.clamp(rowShiftTarget, -rowMax, rowMax);
+    rowShift += (rowShiftTarget - rowShift) * Math.min(1, dt * 7);
+    ring.rotation.y = 0;
 
     radiusCur += (radiusTarget - radiusCur) * Math.min(1, dt * 5);
     distCur += (distTarget - distCur) * Math.min(1, dt * 4.5);
@@ -546,8 +543,8 @@ export async function createScene(canvas, initialSettings) {
       if (ud.out === -1) opacity = 0;
       ud.shake = Math.max(0, ud.shake - dt * 2.2);
       const sx = Math.sin(elapsed * 46) * 0.09 * ud.shake;
-      const r = radiusCur + ud.pop;
-      c.holder.position.set(Math.sin(ud.theta) * r + sx, y, Math.cos(ud.theta) * r);
+      const x = (i - (cards.length - 1) / 2) * ROW_GAP - rowShift;
+      c.holder.position.set(x + sx, y, ud.pop * 0.35);
       c.holder.scale.setScalar(Math.max(0.0001, sc));
       c.pivot.rotation.y = isFocus ? flipCur : 0;
       c.front.material.opacity = opacity;
