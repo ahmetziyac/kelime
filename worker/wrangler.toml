@@ -22,8 +22,7 @@ routes = [
 enabled = true
 
 # IP başına ve site geneli günlük kota için KV.
-# `npx wrangler kv namespace create RATE` çıktısındaki id'yi yazıp aşağıdaki iki satırın
-# yorumunu kaldır. Bağlı değilse worker çalışır ama kota uygulanmaz (üretimde açık tut).
-# [[kv_namespaces]]
-# binding = "RATE"
-# id = "<KV_NAMESPACE_ID>"
+# `npx wrangler kv namespace create RATE` çıktısındaki id yazılı, yorumu kaldırıldı.
+[[kv_namespaces]]
+binding = "RATE"
+id = "be04b455ce4a494c8e27149a27298dcf"
