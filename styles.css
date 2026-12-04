@@ -550,7 +550,7 @@ body.ready #dock { opacity: 1; }
   #dock { bottom: 132px; }
   .dock-card { padding: 13px 15px; }
   #statsView { top: calc(var(--topbar-h) + 46px); }
-  .book-exit-txt, .book-words-txt, #fontVal { display: none; }
+  .book-exit-txt, .book-words-txt, .book-listen-txt, #fontVal { display: none; }
   #readWordsBtn { padding: 6px 8px; }
   .book-btn { padding: 6px 7px; font-size: 12px; }
   .book-page { padding: 28px 16px 48px; }
@@ -595,3 +595,10 @@ body.tts-busy .speak-fab, body.tts-busy .wr-speak, body.tts-busy .tip-speak {
   animation: ttsPulse 0.8s ease-in-out infinite; color: var(--accent); pointer-events: none;
 }
 @media (max-width: 760px) { .speak-fab { right: 10px; bottom: 134px; width: 42px; height: 42px; } }
+
+/* -- okuma: metni dinle -- */
+#readListen { display: inline-flex; align-items: center; gap: 6px; }
+#readListen[aria-pressed="true"] { background: #26221b; color: #f4efe6; }
+#readBody p { transition: opacity 0.3s, background-color 0.3s; }
+#readBody p.speaking { background: #e7dcc6; box-shadow: 0 0 0 7px #e7dcc6; border-radius: 4px; }
+body.read-listening #readBody p:not(.speaking) { opacity: 0.5; }

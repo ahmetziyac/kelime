@@ -83,6 +83,10 @@ export const sfx = {
 
 // ── konuşma çalma (Gemini telaffuz) ──
 let curSrc = null;
+export function stopSpeech() {            // çalan konuşmayı kes
+  try { curSrc?.stop(); } catch (e) { /* zaten durmuş */ }
+  curSrc = null;
+}
 function playBuffer(buf) {
   return new Promise((resolve, reject) => {
     try { curSrc?.stop(); } catch (e) { /* zaten durmuş */ }

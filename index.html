@@ -6,7 +6,7 @@
 <title>Kelime Yörüngesi — 3D Kelime Çalışması</title>
 <meta name="description" content="4000 Essential English Words 6 · Three.js ile 3D yörüngede Leitner kartları, test ve istatistik">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='6' fill='%2345d8ff'/%3E%3Cellipse cx='16' cy='16' rx='14' ry='6' fill='none' stroke='%23ffb648' stroke-width='2' transform='rotate(-20 16 16)'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.js" } }
 </script>
@@ -32,6 +32,7 @@
 
   <nav id="modes" aria-label="Modlar">
     <button data-mode="orbit" class="active">Yörünge</button>
+    <button data-mode="read">Okuma</button>
   </nav>
 
   <div class="top-right">
@@ -81,7 +82,7 @@
     <div class="ctl"><label>Ses</label><select id="ctlTtsVoice"></select></div>
     <div class="ctl"><label for="ctlTtsKey">Gemini API anahtarı</label>
       <input type="password" id="ctlTtsKey" class="cp-input" placeholder="AIza…" autocomplete="off" spellcheck="false">
-      <span class="cp-hint"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> · cihazda saklanır, üretim başına ücretlenebilir</span>
+      <span class="cp-hint" id="ttsKeyHint"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> · cihazda saklanır, üretim başına ücretlenebilir</span>
     </div>
     <div class="cp-actions">
       <button id="ctlTtsTest" class="act-btn primary">Örnek oku</button>
@@ -156,6 +157,8 @@
       <button id="fontPlus" class="book-btn icon" aria-label="Yazıyı büyüt">A+</button>
       <span class="book-sep"></span>
       <label class="book-hl" title="Hedef kelimeleri vurgula"><input type="checkbox" id="readHl" checked><i></i></label>
+      <span class="book-sep"></span>
+      <button id="readListen" class="book-btn" aria-pressed="false" title="Metni dinle (S)"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg><span class="book-listen-txt">Dinle</span></button>
       <button id="readWordsBtn" class="book-btn" aria-label="Kelime listesi"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg><span class="book-words-txt">Kelimeler</span></button>
     </div>
   </div>
@@ -236,6 +239,6 @@
   </div>
 </div>
 
-<script type="module" src="app.js?v=7"></script>
+<script type="module" src="app.js?v=8"></script>
 </body>
 </html>

@@ -1,2 +1,5 @@
 # Yerel geliştirme aracı günlükleri ve önbelleği
 .zwork/
+
+# Gemini TTS anahtarı — bu dosya asla depoya gönderilmez (halka açık depo + canlı site)
+api-key.txt

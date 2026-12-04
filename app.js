@@ -1,8 +1,8 @@
 import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
 import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js';
-import { unlock, setEnabled, sfx } from './audio.js?v=6';
-import { speakWord, onTts, getKey, setKey, getVoice, setVoice, getAuto, setAuto, VOICES } from './speech.js?v=7';
+import { unlock, setEnabled, sfx } from './audio.js?v=7';
+import { speakWord, speakPassage, stopPassage, onTts, getOwnKey, setKey, getVoice, setVoice, getAuto, setAuto, VOICES, hasOwnKey, hasDefaultKey, ttsReady, DAILY_LIMIT } from './speech.js?v=8';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -73,6 +73,7 @@ function rebuildRing() {
 // ── modlar ──
 function setMode(m) {
   hideWordTooltip();
+  if (m !== 'read') stopListening();
   mode = m;
   $$('#modes button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
   $('#studyDock').hidden = m !== 'study';
@@ -374,6 +375,7 @@ function stem(s) {
 }
 function renderRead() {
   hideWordTooltip();
+  stopListening();
   const u = store.read.unit;
   const R = READINGS[u];
   $('#readUnitNo').textContent = `Ünite ${u + 1} / 30`;
@@ -540,16 +542,18 @@ function bindControls() {
   // telaffuz (Gemini)
   const ttsKeyEl = $('#ctlTtsKey'), ttsVoiceEl = $('#ctlTtsVoice'), ttsAutoEl = $('#ctlTtsAuto');
   ttsVoiceEl.innerHTML = VOICES.map(([n, d]) => `<option value="${n}">${n} · ${d}</option>`).join('');
-  ttsKeyEl.value = getKey(); ttsVoiceEl.value = getVoice(); ttsAutoEl.checked = getAuto();
-  ttsKeyEl.oninput = () => setKey(ttsKeyEl.value);
+  ttsKeyEl.value = getOwnKey(); ttsVoiceEl.value = getVoice(); ttsAutoEl.checked = getAuto();
+  ttsKeyEl.onchange = () => { setKey(ttsKeyEl.value); ttsKeyEl.value = getOwnKey(); updateKeyHint(); sfx.tick(); };
   ttsVoiceEl.onchange = () => { setVoice(ttsVoiceEl.value); sfx.tick(); };
   ttsAutoEl.onchange = () => { setAuto(ttsAutoEl.checked); sfx.tick(); };
-  $('#ctlTtsClear').onclick = () => { setKey(''); ttsKeyEl.value = ''; toast('Gemini anahtarı silindi'); };
+  $('#ctlTtsClear').onclick = () => { setKey(''); ttsKeyEl.value = ''; updateKeyHint(); toast(hasDefaultKey() ? 'Kişisel anahtar silindi · uygulama anahtarı kullanılacak' : 'Gemini anahtarı silindi'); };
+  updateKeyHint();
   $('#ctlTtsTest').onclick = () => {
     unlock();
     const word = scene?.focusIndex != null ? ringForMode()[scene.focusIndex].entry[0] : 'orbit';
     trySpeak(word);
   };
+  ttsReady.then(updateKeyHint);
   $('#ctlReset').onclick = () => {
     store.settings = { ...DEFAULT_SETTINGS }; save(); applyTheme();
     scene.setSettings({ ...DEFAULT_SETTINGS }); syncControls(); sfx.focus(); toast('Ayarlar sıfırlandı');
@@ -584,6 +588,15 @@ function bindControls() {
     rebuildRing(); updateStreakChip(); toast('İlerleme sıfırlandı');
   };
 }
+// telaffuz anahtarı durum bilgisi
+const KEY_HINT_LINK = '<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>';
+function updateKeyHint() {
+  const el = $('#ttsKeyHint'); if (!el) return;
+  if (hasOwnKey()) el.innerHTML = KEY_HINT_LINK + ' · kişisel anahtarın bu cihazda saklanır · üretim başına ücretlenebilir';
+  else if (hasDefaultKey()) el.textContent = `Uygulama anahtarı kullanılıyor · günde en fazla ${DAILY_LIMIT} ses üretimi (bu cihazda) · kendi anahtarını girebilirsin`;
+  else el.innerHTML = KEY_HINT_LINK + ' · cihazda saklanır, üretim başına ücretlenebilir';
+}
+
 function syncControls() {
   const s = store.settings;
   $('#ctlSpeed').value = s.speed; $('#ctlSpeedVal').textContent = s.speed.toFixed(1);
@@ -608,13 +621,42 @@ function toast(msg) {
 
 // ── telaffuz (Gemini TTS) ──
 const SPEAK_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>';
+function ttsError(e) {
+  if (e.code === 'nokey') toast('Gemini anahtarı yok — Kontrol panelinde "Telaffuz" bölümüne anahtarını gir');
+  else if (e.code === 'limit') toast(e.message);
+  else toast('Telaffuz hatası: ' + e.message);
+}
 async function trySpeak(word, silent = false) {
   if (!word) return;
   try { await speakWord(word, { silent }); }
-  catch (e) {
-    if (e.code === 'nokey') toast('Gemini anahtarı yok — Kontrol panelinde "Telaffuz" bölümüne anahtarını gir');
-    else toast('Telaffuz hatası: ' + e.message);
-  }
+  catch (e) { ttsError(e); }
+}
+
+// ── kitap metni okuma (Okuma modu · Dinle) ──
+let listening = false;
+function updateListenBtn() {
+  const b = $('#readListen'); if (!b) return;
+  b.setAttribute('aria-pressed', listening ? 'true' : 'false');
+  b.title = listening ? 'Durdur (S)' : 'Metni dinle (S)';
+  const label = b.querySelector('.book-listen-txt'); if (label) label.textContent = listening ? 'Durdur' : 'Dinle';
+  document.body.classList.toggle('read-listening', listening && mode === 'read');
+}
+function highlightParagraph(i) {
+  const ps = $$('#readBody p');
+  ps.forEach((p, k) => p.classList.toggle('speaking', k === i));
+  document.body.classList.toggle('read-listening', listening && mode === 'read' && i != null);
+  if (i != null && ps[i]) ps[i].scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+function stopListening() { listening = false; updateListenBtn(); stopPassage(); highlightParagraph(null); }
+async function toggleListen() {
+  if (mode !== 'read') return;
+  if (listening) { stopListening(); return; }
+  const paras = READINGS[store.read.unit]?.paras || [];
+  if (!paras.length) return;
+  listening = true; updateListenBtn();
+  try { await speakPassage(paras, { onParagraph: i => highlightParagraph(i) }); }
+  catch (e) { ttsError(e); }
+  finally { listening = false; updateListenBtn(); highlightParagraph(null); }
 }
 function speakFocused(silent = false) {
   const i = scene?.focusIndex;
@@ -710,6 +752,7 @@ async function boot() {
 
   // okuma
   $('#readExit').onclick = () => setMode('orbit');
+  $('#readListen').onclick = () => { unlock(); toggleListen(); };
   const readStep = d => { store.read.unit = (store.read.unit + d + 30) % 30; save(); renderRead(); sfx.focus(); };
   $('#readPrev').onclick = () => readStep(-1);
   $('#readNext').onclick = () => readStep(1);
@@ -762,7 +805,7 @@ async function boot() {
     }
     if (e.key === 'Escape') { closeDrawers(); if (mode === 'orbit') { scene.focus(null); renderOrbitDock(); } else if (mode === 'read') setMode('orbit'); }
     if (e.key.toLowerCase() === 'm') { setSound(!store.sound); }
-    if (e.key.toLowerCase() === 's') { unlock(); speakFocused(); }
+    if (e.key.toLowerCase() === 's') { unlock(); if (mode === 'read') toggleListen(); else speakFocused(); }
   });
 
   addEventListener('resize', () => { hideWordTooltip(); scene.resize(); });
