@@ -606,9 +606,20 @@ body.tts-busy .speak-fab, body.tts-busy .wr-speak, body.tts-busy .tip-speak {
 /* -- okuma: metni dinle -- */
 #readListen { display: inline-flex; align-items: center; gap: 6px; }
 #readListen[aria-pressed="true"] { background: #26221b; color: #f4efe6; }
-#readBody p { transition: opacity 0.3s, background-color 0.3s; }
-#readBody p.speaking { background: #e7dcc6; box-shadow: 0 0 0 7px #e7dcc6; border-radius: 4px; }
+/* dinlerken konuşulan cümle: krem sayfada görünen bir kalem izi */
+#readBody p { transition: opacity 0.35s; }
+#readBody .sent {
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  transition: background-color 0.22s, color 0.22s, box-shadow 0.22s, opacity 0.3s;
+}
+#readBody .sent.cur {
+  background: #f6e2a4; color: #201b12;
+  box-shadow: 0 0 0 4px #f6e2a4, 0 1px 0 4px #d8ab55;
+}
+#readBody .sent.cur .rw { color: #6b3410; border-bottom-color: #8c4a1f; }
 body.read-listening #readBody p:not(.speaking) { opacity: 0.5; }
+body.read-listening #readBody p.speaking .sent:not(.cur) { opacity: 0.62; }
 
 /* anlam sunucudan gelene kadar kısa bir bekleme yazısı */
 #wordTooltip .tip-load { animation: tipPulse 1s ease-in-out infinite; }

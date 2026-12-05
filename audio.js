@@ -123,7 +123,7 @@ export function stopSpeech() {            // çalan konuşmayı kes
   curSrc = null;
   try { if (el && !el.paused) el.pause(); } catch (e) { /* yok */ }
 }
-function playBuffer(buf) {
+function playBuffer(buf, onStart) {
   return new Promise(async (resolve, reject) => {
     try { curSrc?.stop(); } catch (e) { /* zaten durmuş */ }
     curSrc = null;
@@ -144,6 +144,8 @@ function playBuffer(buf) {
     src.onerror = reject;
     curSrc = src;
     src.start();
+    // ses gerçekten başladı: süresiyle birlikte haber ver (metin takibi buna bağlanır)
+    try { onStart?.(buf.duration); } catch (e) { /* yok */ }
   });
 }
 function b64Bytes(b) {
@@ -152,7 +154,7 @@ function b64Bytes(b) {
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
   return u;
 }
-export async function playWavElement(base64) {
+export async function playWavElement(base64, onStart) {
   const a = mediaEl();
   try { a.pause(); } catch (e) { /* yok */ }
   if (elUrl) { URL.revokeObjectURL(elUrl); elUrl = null; }
@@ -163,23 +165,33 @@ export async function playWavElement(base64) {
     a.onended = () => res();
     a.onerror = () => { const err = new Error('Ses biçimi çalınamadı'); err.code = 'audio'; rej(err); };
   });
+  let started = false;
+  const fire = () => {
+    if (started) return;
+    started = true;
+    try { onStart?.(Number.isFinite(a.duration) ? a.duration : 0); } catch (e) { /* yok */ }
+  };
+  a.onplaying = fire;              // özellik: her çağrıda üzerine yazılır, dinleyici birikmez
   try {
     await a.play();
+    fire();                        // 'playing' olayı gelmezse oynatma sözü yeter
   } catch (e) {
+    a.onplaying = null;
     const err = new Error('Ses için dokunma gerekiyor');
     err.code = 'locked';
     throw err;
   }
   await done;
+  a.onplaying = null;
   if (elUrl) { URL.revokeObjectURL(elUrl); elUrl = null; }
 }
 
-export async function playWav(base64) {
+export async function playWav(base64, onStart) {
   if (!ensure()) throw new Error('Web Audio desteklenmiyor');
   const buf = await ctx.decodeAudioData(b64Bytes(base64).buffer);
-  return playBuffer(buf);
+  return playBuffer(buf, onStart);
 }
-export async function playPcm(base64, rate = 24000) {
+export async function playPcm(base64, rate = 24000, onStart) {
   if (!ensure()) throw new Error('Web Audio desteklenmiyor');
   const bin = atob(base64);
   const i16 = new Int16Array(bin.length >> 1);
@@ -187,5 +199,5 @@ export async function playPcm(base64, rate = 24000) {
   const buf = ctx.createBuffer(1, i16.length, rate);
   const ch = buf.getChannelData(0);
   for (let i = 0; i < i16.length; i++) ch[i] = i16[i] / 32768;
-  return playBuffer(buf);
+  return playBuffer(buf, onStart);
 }

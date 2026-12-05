@@ -131,20 +131,20 @@ export function speakSystem(text) {
   } catch (e) { return false; }
 }
 
-async function playItem(item) {
+async function playItem(item, onStart) {
   if (item.kind === 'wav') {
     if (onMobile) {
       // telefonda sessize alma anahtarı Web Audio'yu keser; medya öğesinde ses duyulur
-      try { await playWavElement(item.data); return; } catch (e) { /* Web Audio'ya düş */ }
+      try { await playWavElement(item.data, onStart); return; } catch (e) { /* Web Audio'ya düş */ }
     }
-    try { await playWav(item.data); }
+    try { await playWav(item.data, onStart); }
     catch (e) {
-      await playWavElement(item.data);            // Web Audio kilitliyse medya öğesine düş
+      await playWavElement(item.data, onStart);   // Web Audio kilitliyse medya öğesine düş
     }
   } else {
-    try { await playPcm(item.data, item.rate || 24000); }
+    try { await playPcm(item.data, item.rate || 24000, onStart); }
     catch (e) {
-      if (item.rate && item.rate !== 24000) await playPcm(item.data, 24000);
+      if (item.rate && item.rate !== 24000) await playPcm(item.data, 24000, onStart);
       else throw e;
     }
   }
@@ -195,6 +195,16 @@ export function prefetchWord(word) {
   getAudio(word, false).catch(() => { /* ön yükleme başarısız: sesli okumada yeniden denenir */ });
 }
 
+// Sıradaki paragrafın sesini şimdiden al: dinlerken paragraflar arası sessizlik olmasın.
+export function prefetchPassage(text) {
+  const t = (text || '').trim();
+  if (!t || t.length > 850) return;          // uzun paragraf parçalanır; ön yükleme yapılmaz
+  if (left <= 8) return;                     // kotayı koru
+  const ck = 't|' + `${voice}|${t}`;
+  if (passageCache.has(ck) || inflight.has(ck)) return;
+  getAudio(t, true).catch(() => { /* sesli okumada yeniden denenir */ });
+}
+
 // ── kitap metni okuma: paragraflar sırayla okunur ──
 let passageToken = 0;
 let passageActive = false;
@@ -202,7 +212,45 @@ let passageActive = false;
 export function isPassagePlaying() { return passageActive; }
 export function stopPassage() { passageToken++; passageActive = false; stopSpeech(); listener?.('idle'); }
 
-export async function speakPassage(paras, { onParagraph } = {}) {
+// Cümle takibi: Gemini zaman damgası vermiyor. Sesin gerçek süresini cümle
+// uzunluklarına oranlar, cümle sonundaki kısa duraklamayı da hesaba katar.
+const SENT_PAUSE = 0.22;                 // cümleler arası duraklama (saniye, tahmin)
+function sentenceTracker(tok, rs, p, base, len, onSentence) {
+  const end = base + len;
+  const items = [];
+  for (let i = 0; i < rs.length; i++) {
+    const a = Math.max(rs[i][0], base), b = Math.min(rs[i][1], end);
+    if (b > a) items.push({ i, chars: b - a });
+  }
+  let timer = 0, t0 = 0, cum = [], cur = -1, dead = false;
+  const plan = d => {
+    const total = Math.max(0.8, (Number.isFinite(d) && d > 0.3 ? d : Math.max(1.5, len / 13.5)));
+    const chars = items.reduce((s, it) => s + it.chars, 0) || 1;
+    const speak = Math.max(0.3, total - SENT_PAUSE * Math.max(0, items.length - 1));
+    let t = 0; cum = [];
+    for (const it of items) { t += (it.chars / chars) * speak; cum.push(t); t += SENT_PAUSE; }
+  };
+  const step = () => {
+    if (!t0 || tok !== passageToken || !cum.length) return;
+    const el = (performance.now() - t0) / 1000;
+    let k = 0;
+    while (k < cum.length - 1 && el >= cum[k]) k++;
+    if (k !== cur) { cur = k; onSentence(p, items[k].i); }
+  };
+  return {
+    start(d) {
+      if (t0 || dead) return;
+      plan(d);
+      if (!cum.length) return;
+      t0 = performance.now();
+      step();
+      timer = setInterval(step, 90);
+    },
+    stop() { dead = true; if (timer) clearInterval(timer); timer = 0; t0 = 0; }
+  };
+}
+
+export async function speakPassage(paras, { onParagraph, onSentence, ranges } = {}) {
   const parts = (Array.isArray(paras) ? paras : [paras]).map(s => (s || '').trim()).filter(Boolean);
   stopPassage();                       // aynı anda tek metin okuması
   const tok = ++passageToken;
@@ -210,30 +258,44 @@ export async function speakPassage(paras, { onParagraph } = {}) {
   let threw = null;
   listener?.('busy');
   try {
-    // uzun paragrafı sunucunun metin sınırına göre böl (900 karakter)
+    // uzun paragrafı sunucunun metin sınırına göre böl (900 karakter).
+    // Her parça kendi paragrafını ve o paragraf içindeki karakter konumunu taşır:
+    // cümle vurgusu bu konumdan hesaplanır.
     const chunks = [];
-    for (const p of parts) {
-      if (p.length <= 850) { chunks.push(p); continue; }
+    for (let pi = 0; pi < parts.length; pi++) {
+      const p = parts[pi];
+      if (p.length <= 850) { chunks.push({ text: p, p: pi, base: 0 }); continue; }
       const sentences = p.match(/[^.!?]+[.!?]*\s*/g) || [p];
-      let buf = '';
+      let buf = '', base = 0, at = 0;
       for (const s of sentences) {
-        if ((buf + s).length > 850 && buf) { chunks.push(buf.trim()); buf = s; }
+        if (buf && (buf + s).length > 850) { chunks.push({ text: buf.trim(), p: pi, base }); base = at; buf = s; }
         else buf += s;
+        at += s.length;
       }
-      if (buf.trim()) chunks.push(buf.trim());
+      if (buf.trim()) chunks.push({ text: buf.trim(), p: pi, base });
     }
 
     await ensureReady();
-    for (let i = 0; i < chunks.length; i++) {
+    for (const c of chunks) {
       if (tok !== passageToken) return;
-      onParagraph?.(Math.min(i, parts.length - 1));
-      const item = await getAudio(chunks[i], true);
+      onParagraph?.(c.p);
+      const item = await getAudio(c.text, true);
       if (tok !== passageToken) return;
-      await playItem(item);
+      const tr = (onSentence && ranges && ranges[c.p]?.length)
+        ? sentenceTracker(tok, ranges[c.p], c.p, c.base, c.text.length, onSentence)
+        : null;
+      const guard = tr ? setTimeout(() => tr.start(0), 2000) : 0;   // olay gelmezse tahminle başla
+      try {
+        await playItem(item, d => tr?.start(d));
+      } finally {
+        clearTimeout(guard);
+        tr?.stop();
+      }
       if (tok !== passageToken) return;   // konuşma kestiyse sıradakine geçme
     }
   } catch (e) { threw = e; }
   finally {
+    onSentence?.(null, null);
     onParagraph?.(null);
     if (tok === passageToken) { passageActive = false; listener?.('idle'); }
   }

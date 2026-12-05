@@ -1,8 +1,8 @@
 import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
 import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=15';
-import { unlock, setEnabled, sfx } from './audio.js?v=10';
-import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES, prefetchWord } from './speech.js?v=11';
+import { unlock, setEnabled, sfx } from './audio.js?v=12';
+import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES, prefetchWord, prefetchPassage } from './speech.js?v=15';
 import { fetchMeaning, cachedMeaning } from './define.js?v=1';
 
 const $ = s => document.querySelector(s);
@@ -424,8 +424,9 @@ function renderRead() {
   const map = new Map(), phrases = [];
   UNITS[u].forEach(([w, pos, tr], i) => { if (w.includes(' ')) phrases.push({ w, tr, pos, i }); else map.set(stem(w), { w, tr, pos, i }); });
   let hl = 0;
-  const html = R.paras.map(p => {
-    let t = escHtml(p);
+  // bir metin parçasını tıklanabilir kelimelere çevirir
+  const decorate = text => {
+    let t = escHtml(text);
     const saved = [];
     phrases.forEach((ph, pi) => {
       t = t.replace(new RegExp(ph.w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => {
@@ -444,7 +445,21 @@ function renderRead() {
       hl++;
       return rwBtn(phrases[+pi].w, escHtml(saved[+si]), phrases[+pi].tr, phrases[+pi].pos);
     });
-    return '<p>' + t + '</p>';
+    return t;
+  };
+  // cümle aralıkları: dinlerken vurgu paragraf değil cümle cümle yürüsün
+  readSents = R.paras.map(p => sentenceRanges(p));
+  const html = R.paras.map((p, pi) => {
+    const rs = readSents[pi];
+    if (!rs.length) return '<p>' + decorate(p) + '</p>';
+    let out = '', at = 0;
+    rs.forEach(([a, b], si) => {
+      if (a > at) out += escHtml(p.slice(at, a));          // cümleler arası boşluk
+      out += '<span class="sent" data-p="' + pi + '" data-s="' + si + '">' + decorate(p.slice(a, b)) + '</span>';
+      at = b;
+    });
+    if (at < p.length) out += escHtml(p.slice(at));
+    return '<p>' + out + '</p>';
   }).join('');
   const body = $('#readBody');
   body.innerHTML = html;
@@ -472,6 +487,24 @@ function renderRead() {
   $('#readView').scrollTop = 0;
 }
 const PH = (pi, si) => String.fromCharCode(1) + pi + ':' + si + String.fromCharCode(1);
+// metni cümlelere böler: [baş, bitiş) karakter aralıkları (sondaki boşluk hariç)
+// TTS'e giden metin değişmez; aralıklar sesin zamanlamasını cümleye eşlemek için kullanılır.
+function sentenceRanges(text) {
+  const out = [];
+  const re = /[.!?]+["'”’)\]]*\s+/g;
+  let start = 0, m;
+  while ((m = re.exec(text))) {
+    const stop = m.index + m[0].length;
+    let end = stop;
+    while (end > start && /\s/.test(text[end - 1])) end--;
+    if (end > start) out.push([start, end]);
+    start = stop;
+  }
+  let end = text.length;
+  while (end > start && /\s/.test(text[end - 1])) end--;
+  if (end > start) out.push([start, end]);
+  return out;
+}
 const PHRE = new RegExp(String.fromCharCode(1) + '(\\d+):(\\d+)' + String.fromCharCode(1), 'g');
 const TOKRE = /[A-Za-z][A-Za-z']*/g;
 const rwBtn = (w, txt, tr, pos) => '<button type="button" class="rw" data-w="' + escHtml(w) + '" data-meaning="' + escHtml(tr) + '"' + (pos ? ' data-pos="' + escHtml(pos) + '"' : '') + ' aria-describedby="wordTooltip">' + txt + '</button>';
@@ -700,29 +733,78 @@ async function trySpeak(word, silent = false) {
 
 // ── kitap metni okuma (Okuma modu · Dinle) ──
 let listening = false;
+let heard = false;                         // ilk ses gerçekten başladı mı
+let readSents = [];                        // paragraf → cümle karakter aralıkları (renderRead doldurur)
+let curSent = { p: null, s: null };
 function updateListenBtn() {
   const b = $('#readListen'); if (!b) return;
   b.setAttribute('aria-pressed', listening ? 'true' : 'false');
   b.title = listening ? 'Durdur (S)' : 'Metni dinle (S)';
-  const label = b.querySelector('.book-listen-txt'); if (label) label.textContent = listening ? 'Durdur' : 'Dinle';
+  const label = b.querySelector('.book-listen-txt');
+  if (label) label.textContent = listening ? (heard ? 'Durdur' : 'Hazırlanıyor…') : 'Dinle';
   document.body.classList.toggle('read-listening', listening && mode === 'read');
+}
+// okuma sayfası kendi kaydırma kabıdır: hedefi yumuşakça kadraja getirir
+function scrollReadTo(el, pad = 150) {
+  const view = $('#readView');
+  if (!view || !el) return;
+  const y = el.getBoundingClientRect().top - view.getBoundingClientRect().top;
+  const max = Math.max(0, view.scrollHeight - view.clientHeight);
+  const target = Math.max(0, Math.min(max, view.scrollTop + y - pad));
+  if (Math.abs(target - view.scrollTop) < 20) return;
+  view.scrollTo({ top: target, behavior: 'smooth' });
+}
+// dinlerken okunan cümleyi işaretler ve gerektiğinde sayfayı kaydırır
+function highlightSentence(p, s) {
+  const body = $('#readBody');
+  if (!body) return;
+  if (curSent.p === p && curSent.s === s) return;
+  body.querySelectorAll('.sent.cur').forEach(el => el.classList.remove('cur'));
+  curSent = { p, s };
+  if (p == null) return;
+  const el = body.querySelector('.sent[data-p="' + p + '"][data-s="' + s + '"]');
+  if (!el) return;
+  el.classList.add('cur');
+  if (!listening) return;
+  const view = $('#readView'), bar = $('.book-bar');
+  if (!view) return;
+  const top = bar ? bar.getBoundingClientRect().bottom : 0;
+  const r = el.getBoundingClientRect(), v = view.getBoundingClientRect();
+  if (r.top < top + 40 || r.bottom > v.bottom - 90) scrollReadTo(el);
 }
 function highlightParagraph(i) {
   const ps = $$('#readBody p');
   ps.forEach((p, k) => p.classList.toggle('speaking', k === i));
   document.body.classList.toggle('read-listening', listening && mode === 'read' && i != null);
-  if (i != null && ps[i]) ps[i].scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (i == null) { highlightSentence(null, null); return; }
+  // ses gelene kadar paragrafın ilk cümlesi işaretli kalsın
+  highlightSentence(i, 0);
+  const first = $('#readBody .sent[data-p="' + i + '"][data-s="0"]');
+  if (first) scrollReadTo(first);
+  else if (ps[i]) ps[i].scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
-function stopListening() { listening = false; updateListenBtn(); stopPassage(); highlightParagraph(null); }
+function stopListening() { listening = false; heard = false; updateListenBtn(); stopPassage(); highlightParagraph(null); }
 async function toggleListen() {
   if (mode !== 'read') return;
   if (listening) { stopListening(); return; }
   const paras = READINGS[store.read.unit]?.paras || [];
   if (!paras.length) return;
-  listening = true; updateListenBtn();
-  try { await speakPassage(paras, { onParagraph: i => highlightParagraph(i) }); }
+  listening = true; heard = false; updateListenBtn();
+  try {
+    await speakPassage(paras, {
+      ranges: readSents,
+      onParagraph: i => {
+        highlightParagraph(i);
+        if (i != null) prefetchPassage(paras[i + 1]);   // sıradaki paragraf hazır olsun
+      },
+      onSentence: (p, s) => {
+        if (p != null && !heard) { heard = true; updateListenBtn(); }
+        highlightSentence(p, s);
+      }
+    });
+  }
   catch (e) { ttsError(e); }
-  finally { listening = false; updateListenBtn(); highlightParagraph(null); }
+  finally { listening = false; heard = false; updateListenBtn(); highlightParagraph(null); }
 }
 function speakFocused(silent = false) {
   const i = scene?.focusIndex;
