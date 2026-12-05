@@ -17,7 +17,8 @@ const CARD_W = 2.3, CARD_H = 3.16;
 const TEX_W = 512, TEX_H = 704;
 
 // deste: kartlar tek bir paket hâlinde üst üste durur
-const DECK_Z = -0.9;    // paketin ön yüzü (kamera +z'den bakar)
+const DECK_Z = -0.75;    // paketin ön yüzü (kamera +z'den bakar)
+const FOCUS_Z = 0.25;    // çekilen kart kamera tarafına biraz yaklaşır
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -230,7 +231,7 @@ export async function createScene(canvas, initialSettings) {
     };
   }
   // çekilen kartın hedefi: paketin önünde, tam ortada
-  const FOCUS_POS = { x: 0, y: 0, z: 0, r: 0, s: 1 };
+  const FOCUS_POS = { x: 0, y: 0, z: FOCUS_Z, r: 0, s: 1 };
 
   function setCards(list, boxFn) {
     for (const c of cards) {
@@ -349,7 +350,8 @@ export async function createScene(canvas, initialSettings) {
 
     const halfFov = (camera.fov * Math.PI / 180) / 2;
     const tan = Math.tan(halfFov);
-    const d = (CARD_H * h) / (2 * tan * Math.max(80, targetH));
+    // kamera, çekilen kart (z = FOCUS_Z) hedef yüksekliğe sığacak uzaklıkta durur
+    const d = FOCUS_Z + (CARD_H * h) / (2 * tan * Math.max(80, targetH));
 
     camera.position.set(0, 0, d);
     camera.lookAt(0, 0, 0);
