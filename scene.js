@@ -22,6 +22,14 @@ const FOCUS_Z = 0.25;    // çekilen kart kamera tarafına biraz yaklaşır
 const VISIBLE_SLOTS = 4; // destede görünen üst kart sayısı
 const TEX_LIMIT = 28;    // bellekte tutulan kart yüzü sayısı (LRU)
 
+// gezegen: tüm derslerin kartları bir kürenin yüzeyine dizilir ve yavaşça döner
+const PLANET_R = 9.6;        // kartların oturduğu küre yarıçapı
+const PLANET_SPIN = 0.075;   // rad/sn — sakin bir dönüş
+const PLANET_CAP = 0.55;     // ön kapak eşiği (yerel z / R); arkadakiler çizilmez
+const PLANET_S = 0.72;       // gezegendeki kart ölçeği
+const PLANET_TEX = 128;      // gezegende küçük doku (bellek/hız)
+const PLANET_TEX_LIMIT = 140;
+
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -55,12 +63,15 @@ function fitFont(ctx, text, family, weight, max, min, maxW) {
   return s;
 }
 
-export function makeCardTexture(entry, unitIdx, face, theme, box) {
+export function makeCardTexture(entry, unitIdx, face, theme, box, w = TEX_W, h = TEX_H) {
   const [word, pos, tr, def, ex] = entry;
   const c = document.createElement('canvas');
-  c.width = TEX_W; c.height = TEX_H;
+  c.width = w; c.height = h;
   const x = c.getContext('2d');
   const T = THEMES[theme];
+  // tasarım 512×704 koordinatlarında çizilir; küçük dokularda ölçeklenir
+  const k = w / TEX_W;
+  if (k !== 1) x.scale(k, k);
   x.clearRect(0, 0, TEX_W, TEX_H);
 
   const g = x.createLinearGradient(0, 0, TEX_W * 0.4, TEX_H);
@@ -194,6 +205,8 @@ export async function createScene(canvas, initialSettings) {
   camera.position.set(0, 0, 5);
 
   let focusIndex = null, flipped = false, flipCur = 0;
+  let layout = 'deck';          // 'deck' | 'planet'
+  let texBudget = 0;            // bir karede üretilecek yeni doku sayısı
   let hoverIndex = null;
   const clock = new THREE.Clock();
   let elapsed = 0;
@@ -227,6 +240,9 @@ export async function createScene(canvas, initialSettings) {
   // deste
   const deck = new THREE.Group();
   scene.add(deck);
+  // gezegen (tüm dersler): kartlar bu grubun içinde döner
+  const planetGroup = new THREE.Group();
+  scene.add(planetGroup);
   const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
   let cards = [], order = [];
   // kart yüzleri tembel üretilir: yalnızca görünen kartların dokusu bellekte durur
@@ -270,12 +286,17 @@ export async function createScene(canvas, initialSettings) {
   }
 
   function ensureFace(c, face) {
-    const key = faceKeyOf(c, face);
+    // gezegendeki kartlar küçük doku kullanır; odaktaki kart her zaman tam boy
+    const size = (layout === 'planet' && cards[focusIndex] !== c) ? PLANET_TEX : TEX_W;
+    const key = `${faceKeyOf(c, face)}:${size}`;
     if (c.faceKey[face] === key) return;
     let e = texCache.get(key);
     if (!e) {
-      while (texCache.size >= TEX_LIMIT && evictOne()) { /* yer aç */ }
-      e = { tex: makeCardTexture(c.item.entry, c.item.u, face, S.theme, c.item.box || 0), used: 0 };
+      if (texBudget <= 0) return;          // bu karede yeni doku üretme (kare hızı için)
+      texBudget--;
+      const limit = layout === 'planet' ? PLANET_TEX_LIMIT : TEX_LIMIT;
+      while (texCache.size >= limit && evictOne()) { /* yer aç */ }
+      e = { tex: makeCardTexture(c.item.entry, c.item.u, face, S.theme, c.item.box || 0, size, Math.round(size * 1.375)), used: 0 };
       texCache.set(key, e);
     }
     e.used = ++texClock;
@@ -301,22 +322,29 @@ export async function createScene(canvas, initialSettings) {
   // çekilen kartın hedefi: paketin önünde, tam ortada
   const FOCUS_POS = { x: 0, y: 0, z: FOCUS_Z, r: 0, s: 1 };
 
-  function setCards(list, boxFn) {
+  function setCards(list, boxFn, opts = {}) {
+    layout = opts.layout === 'planet' ? 'planet' : 'deck';
     for (const c of cards) {
-      deck.remove(c.holder);
+      c.holder.parent?.remove(c.holder);
       c.front.material.dispose(); c.back.material.dispose();
     }
     cards = [];
     focusIndex = null; flipped = false; flipCur = 0; hoverIndex = null;
     order = list.map((_, i) => i);
+    planetGroup.rotation.y = 0;
 
+    const N = Math.max(1, list.length);
     list.forEach((item, i) => {
       const holder = new THREE.Group();
       const pivot = new THREE.Group();
       holder.add(pivot);
       const box = boxFn ? boxFn(item) : 0;
-      const fm = new THREE.MeshBasicMaterial({ map: blankTex, transparent: true });
-      const bm = new THREE.MeshBasicMaterial({ map: blankTex, transparent: true });
+      // gezegende kartlar saydam değil: üst üste binen yüzler karışmaz, çizim hızlı kalır
+      const matOpts = layout === 'planet'
+        ? { map: blankTex, transparent: false, alphaTest: 0.45, depthWrite: true }
+        : { map: blankTex, transparent: true };
+      const fm = new THREE.MeshBasicMaterial({ ...matOpts });
+      const bm = new THREE.MeshBasicMaterial({ ...matOpts });
       const front = new THREE.Mesh(cardGeo, fm); front.position.z = 0.012;
       const back = new THREE.Mesh(cardGeo, bm); back.rotation.y = Math.PI; back.position.z = -0.012;
       front.userData.index = i; back.userData.index = i;
@@ -332,15 +360,41 @@ export async function createScene(canvas, initialSettings) {
         holder, pivot, front, back, item, slot: i, j,
         cur: { x: 0, y: 0, z: DECK_Z, s: 1, r: 0 },
         faceKey: [null, null],
-        shake: 0
+        shake: 0,
+        anchor: null, baseQ: null
       };
-      Object.assign(c.cur, stackTarget(c));
-      holder.position.set(c.cur.x, c.cur.y, c.cur.z);
-      holder.rotation.z = c.cur.r;
-      holder.visible = i < VISIBLE_SLOTS;
-      if (holder.visible) deck.add(holder);
+
+      if (layout === 'planet') {
+        // Fibonacci küresi: kartlar yüzeyde eşit dağılır, dışa bakar
+        const y = 1 - (i + 0.5) / N * 2;
+        const rr2 = Math.sqrt(Math.max(0, 1 - y * y));
+        const th = i * 2.399963229728653;
+        const shell = 1 + (Math.sin(i * 9.7) * 0.5 + 0.5) * 0.05;
+        const px = Math.cos(th) * rr2 * PLANET_R * shell;
+        const py = y * PLANET_R * shell;
+        const pz = Math.sin(th) * rr2 * PLANET_R * shell;
+        c.anchor = { x: px, y: py, z: pz };
+        c.baseQ = new THREE.Quaternion().setFromUnitVectors(
+          new THREE.Vector3(0, 0, 1), new THREE.Vector3(px, py, pz).normalize()
+        );
+        Object.assign(c.cur, { x: px, y: py, z: pz, s: PLANET_S, r: 0 });
+        holder.position.set(px, py, pz);
+        holder.quaternion.copy(c.baseQ);
+        holder.visible = false;             // görünürlük ilk karede hesaplanır
+        planetGroup.add(holder);
+      } else {
+        Object.assign(c.cur, stackTarget(c));
+        holder.position.set(c.cur.x, c.cur.y, c.cur.z);
+        holder.rotation.z = c.cur.r;
+        holder.visible = i < VISIBLE_SLOTS;
+        if (holder.visible) deck.add(holder);
+      }
       cards.push(c);
     });
+
+    camTarget = layout === 'planet' ? planetD : focusD;
+    camDist = camTarget;
+    fitCamera(true);
   }
 
   function refreshBoxes() {
@@ -357,10 +411,48 @@ export async function createScene(canvas, initialSettings) {
     syncSlots();
   }
 
+  // kartı odaktan çıkarırken gezegendeki yerine ya da destenin altına koyar
+  function reparent(c, parent) {
+    const p = new THREE.Vector3(), q = new THREE.Quaternion();
+    c.holder.getWorldPosition(p);
+    c.holder.getWorldQuaternion(q);
+    parent.add(c.holder);
+    parent.updateMatrixWorld();
+    const lp = parent.worldToLocal(p);
+    const lq = parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q);
+    c.holder.position.copy(lp);
+    c.holder.quaternion.copy(lq);
+    c.cur.x = lp.x; c.cur.y = lp.y; c.cur.z = lp.z;
+  }
+
+  function release(i) {
+    const c = cards[i];
+    if (!c) return;
+    if (layout === 'planet') {
+      if (c.holder.parent !== planetGroup) reparent(c, planetGroup);
+    } else bury(i);
+  }
+
+  // gezegende kameraya en çok bakan kart (kart değiştir ilk dokunuşta onu açar)
+  function frontCard() {
+    if (layout !== 'planet') return order[0];
+    const sa = Math.sin(planetGroup.rotation.y), ca = Math.cos(planetGroup.rotation.y);
+    let best = order[0], bz = -Infinity;
+    for (const c of cards) {
+      const wz = -c.anchor.x * sa + c.anchor.z * ca;
+      if (wz > bz) { bz = wz; best = c.slot; }
+    }
+    return best;
+  }
+
   function focus(i) {
-    if (i == null && focusIndex != null) bury(focusIndex);
+    const prev = focusIndex;
+    if (prev != null && prev !== i) release(prev);
     focusIndex = i;
     flipped = false;
+    flipCur = 0;
+    if (i != null && cards[i] && cards[i].holder.parent !== deck) reparent(cards[i], deck);
+    camTarget = (i != null || layout !== 'planet') ? focusD : planetD;
     onFlip(false);
   }
 
@@ -399,7 +491,9 @@ export async function createScene(canvas, initialSettings) {
   }
 
   let frameSig = '';
-  function fitCamera() {
+  let focusD = 8, planetD = 24, camDist = null;
+  let camTarget = 8;
+  function fitCamera(snap = false) {
     const { w, h, topPx, bottomPx, leftPx, rightPx } = measureFrame();
     if (!w || !h) return;
     frameSig = `${w}x${h}:${Math.round(topPx)}:${Math.round(bottomPx)}:${Math.round(rightPx)}`;
@@ -415,9 +509,17 @@ export async function createScene(canvas, initialSettings) {
     const halfFov = (camera.fov * Math.PI / 180) / 2;
     const tan = Math.tan(halfFov);
     // kamera, çekilen kart (z = FOCUS_Z) hedef yüksekliğe sığacak uzaklıkta durur
-    const d = FOCUS_Z + (CARD_H * h) / (2 * tan * Math.max(80, targetH));
+    focusD = FOCUS_Z + (CARD_H * h) / (2 * tan * Math.max(80, targetH));
+    // gezegen: kart küresinin tamamı serbest alana sığsın.
+    // Küre perspektifte daha büyük görünür; kesin uzaklık teğet bağıntısıyla bulunur.
+    const fpx = (h / 2) / tan;                        // odak uzaklığı (piksel)
+    const rv = PLANET_R + 1.0;                        // kart köşeleri payı
+    const targetPx = Math.min(availH * 0.96, availW * 0.96);
+    planetD = Math.sqrt(rv * rv + Math.pow((2 * fpx * rv) / Math.max(80, targetPx), 2));
+    camTarget = (layout === 'planet' && focusIndex == null) ? planetD : focusD;
+    if (camDist == null || snap) camDist = camTarget;
 
-    camera.position.set(0, 0, d);
+    camera.position.set(0, 0, camDist);
     camera.lookAt(0, 0, 0);
     // kartı serbest alanın ortasına oturt (lens kaydırma)
     const sx = (leftPx + rightPx) / 2 - w / 2;
@@ -466,7 +568,7 @@ export async function createScene(canvas, initialSettings) {
     S = { ...S, ...patch };
     if (patch.theme && patch.theme !== prev.theme) setTheme(patch.theme);
     if (patch.fog !== undefined) scene.fog.density = patch.fog;
-    if (patch.bloom !== undefined) bloom.strength = patch.bloom;
+    if (patch.bloom !== undefined) { bloom.strength = patch.bloom; bloom.enabled = patch.bloom > 0.02; }
     if (patch.quality !== undefined) applyQuality();
   }
 
@@ -479,7 +581,11 @@ export async function createScene(canvas, initialSettings) {
     ptr.y = -((ev.clientY - r.top) / r.height) * 2 + 1;
     ray.setFromCamera(ptr, camera);
     const meshes = [];
-    for (const c of cards) { if (c.holder.visible) meshes.push(c.front, c.back); }
+    for (const c of cards) {
+      if (!c.holder.visible) continue;
+      meshes.push(c.front);
+      if (c.back.visible) meshes.push(c.back);   // gezegende arka yüzler zaten gizli
+    }
     const hit = ray.intersectObjects(meshes, false)[0];
     return hit ? hit.object.userData.index : null;
   }
@@ -502,12 +608,17 @@ export async function createScene(canvas, initialSettings) {
 
   // ── ana döngü ──
   let raf = 0, fitTick = 0;
+  const Q_ID = new THREE.Quaternion();
   function tick() {
     raf = requestAnimationFrame(tick);
     const dt = Math.min(clock.getDelta(), 0.05);
     elapsed += dt;
 
     flipCur += ((flipped ? Math.PI : 0) - flipCur) * Math.min(1, dt * 9);
+
+    if (layout === 'planet') planetGroup.rotation.y += dt * PLANET_SPIN;
+    const sa = Math.sin(planetGroup.rotation.y), ca = Math.cos(planetGroup.rotation.y);
+    texBudget = layout === 'planet' ? 6 : 8;
 
     pinned.clear();
     for (const c of cards) {
@@ -518,22 +629,28 @@ export async function createScene(canvas, initialSettings) {
     for (let i = 0; i < cards.length; i++) {
       const c = cards[i];
       const isFocus = i === focusIndex;
-      // hedef konum: çekilen kart odakta, diğerleri destede (nesne üretmeden)
-      let tx, ty, tz, tr;
+      let tx, ty, tz, tr, visible, inPlanet = false;
       if (isFocus) {
         tx = FOCUS_POS.x; ty = FOCUS_POS.y; tz = FOCUS_POS.z; tr = FOCUS_POS.r;
+        visible = true;
+      } else if (layout === 'planet') {
+        tx = c.anchor.x; ty = c.anchor.y; tz = c.anchor.z; tr = 0;
+        // küre dönerken yalnızca kameraya bakan kapak çizilir
+        const wz = -c.anchor.x * sa + c.anchor.z * ca;
+        visible = wz > PLANET_R * PLANET_CAP;
+        inPlanet = true;
       } else {
         const s = Math.min(c.slot, 20), e = Math.min(c.slot, 3);
         tx = c.j.x + e * 0.022; ty = c.j.y - e * 0.018; tz = DECK_Z - s * 0.022; tr = c.j.r + e * 0.004;
+        const settled = Math.abs(c.cur.z - tz) < 0.015 && Math.abs(c.cur.x - tx) < 0.015;
+        visible = c.slot < VISIBLE_SLOTS || !settled;
       }
 
-      // paketin üstündeki ve henüz yerine oturmamış kartlar görünür kalır
-      const settled = Math.abs(c.cur.z - tz) < 0.015 && Math.abs(c.cur.x - tx) < 0.015;
-      const visible = isFocus || c.slot < VISIBLE_SLOTS || !settled;
       if (c.holder.visible !== visible) {
         c.holder.visible = visible;
-        // görünmeyen kartı sahneden tamamen çıkar: 600 kartlık destede kare hızı düşmesin
-        if (visible) deck.add(c.holder); else deck.remove(c.holder);
+        // görünmeyen kartı sahneden tamamen çıkar: 600 kartlık sahnede kare hızı düşmesin
+        if (visible) (inPlanet ? planetGroup : deck).add(c.holder);
+        else c.holder.parent?.remove(c.holder);
       }
       if (!visible) continue;
 
@@ -541,16 +658,26 @@ export async function createScene(canvas, initialSettings) {
       const sx = c.shake > 0 ? Math.sin(elapsed * 46) * 0.09 * c.shake : 0;
 
       const k = Math.min(1, dt * 10);
+      const ts = isFocus ? 1 : (layout === 'planet' ? PLANET_S : 1);
       c.cur.x += (tx - c.cur.x) * k;
       c.cur.y += (ty - c.cur.y) * k;
       c.cur.z += (tz - c.cur.z) * k;
       c.cur.r += (tr - c.cur.r) * k;
-      c.cur.s += (1 - c.cur.s) * k;
+      c.cur.s += (ts - c.cur.s) * k;
 
       c.holder.position.set(c.cur.x + sx, c.cur.y, c.cur.z);
-      c.holder.rotation.z = c.cur.r;
+      if (layout !== 'planet' || isFocus) c.holder.rotation.z = c.cur.r;   // gezegende dönüş kuaterniyonla
       c.holder.scale.setScalar(c.cur.s);
       c.pivot.rotation.y = isFocus ? flipCur : 0;
+
+      if (layout === 'planet' || isFocus) {
+        // odaktaki kart kameraya döner, gezegendekiler dışa bakar
+        const tq = isFocus ? Q_ID : c.baseQ;
+        if (tq) c.holder.quaternion.slerp(tq, Math.min(1, dt * 9));
+      }
+      // gezegende arkayüz gerekmiyor: tek yüz çiz, kart sayısını yarıya indir
+      const wantBack = layout !== 'planet' || isFocus;
+      if (c.back.visible !== wantBack) c.back.visible = wantBack;
 
       // dokuyu yalnızca ekranda olan yüzler için üret
       ensureFace(c, 0);
@@ -560,6 +687,16 @@ export async function createScene(canvas, initialSettings) {
         pinned.add(c.faceKey[1]);
       }
     }
+
+    // kamera: gezegen ↔ kart odak geçişi yumuşak olsun
+    if (camDist != null && Math.abs(camTarget - camDist) > 0.002) {
+      camDist += (camTarget - camDist) * Math.min(1, dt * 4);
+      camera.position.z = camDist;
+    }
+
+    // gezegen genel bakışta parlaklık geçişi kapalı: 600 kartta kare hızı için
+    const wantBloom = (S.bloom ?? 0.55) > 0.02 && !(layout === 'planet' && focusIndex == null);
+    if (bloom.enabled !== wantBloom) bloom.enabled = wantBloom;
 
     composer.render();
 
@@ -598,13 +735,13 @@ export async function createScene(canvas, initialSettings) {
     onWheel: () => {},
     next() {
       if (!cards.length) return;
-      if (focusIndex == null) return focus(order[0]);
+      if (focusIndex == null) return focus(frontCard());
       const k = order.indexOf(focusIndex);
       focus(order[(k + 1) % order.length]);
     },
     prev() {
       if (!cards.length) return;
-      if (focusIndex == null) return focus(order[0]);
+      if (focusIndex == null) return focus(frontCard());
       const k = order.indexOf(focusIndex);
       focus(order[(k - 1 + order.length) % order.length]);
     },

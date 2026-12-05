@@ -1,8 +1,8 @@
 import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
-import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=13';
-import { unlock, setEnabled, sfx } from './audio.js?v=9';
-import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES } from './speech.js?v=10';
+import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=15';
+import { unlock, setEnabled, sfx } from './audio.js?v=10';
+import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES, prefetchWord } from './speech.js?v=11';
 import { fetchMeaning, cachedMeaning } from './define.js?v=1';
 
 const $ = s => document.querySelector(s);
@@ -65,13 +65,19 @@ let scene = null;
 let mode = 'orbit';
 let session = null, quiz = null;
 
+let ringItems = [];
 function ringForMode() {
   if (mode === 'study' && session) return session.queue.map(entryOf);
   if (mode === 'quiz' && quiz) return quiz.qs.map(q => entryOf(q.id));
   return deckIds().map(entryOf);
 }
+// tüm dersler seçiliyken yörünge ekranında kartlar gezegen olarak dizilir
+function ringLayout() {
+  return (mode === 'orbit' && store.unit === -1) ? 'planet' : 'deck';
+}
 function rebuildRing() {
-  scene.setCards(ringForMode(), it => it.box);
+  ringItems = ringForMode();
+  scene.setCards(ringItems, it => it.box, { layout: ringLayout() });
   if (mode === 'orbit') { scene.focus(null); renderOrbitDock(); }
 }
 
@@ -102,21 +108,27 @@ function renderOrbitDock() {
   const info = $('#orbitInfo');
   if (!info) return;
   const i = scene?.focusIndex;
+  const planet = ringLayout() === 'planet';
   if (i == null) {
-    const ids = UNITS[store.unit].map((_, k) => uid(store.unit, k));
+    const ids = store.unit === -1 ? ALL_IDS : UNITS[store.unit].map((_, k) => uid(store.unit, k));
     const due = ids.filter(isDue).length;
     const learned = ids.filter(id => boxOf(id) >= 3).length;
+    const title = store.unit === -1 ? 'Tüm dersler' : `Ünite ${store.unit + 1}`;
     info.innerHTML = `
-      <div class="od-unit">Ünite ${store.unit + 1} <span>· ${UNITS[store.unit].length} kelime</span></div>
+      <div class="od-unit">${title} <span>· ${ids.length} kelime</span></div>
       <div class="od-meta"><b style="color:var(--accent2)">${due}</b> bugün tekrar · <b style="color:var(--ok)">${learned}</b> öğrenildi</div>
-      <div class="od-hint">Desteden kart çek · <kbd>←</kbd><kbd>→</kbd> gezin · <kbd>Esc</kbd> bırak</div>`;
+      <div class="od-hint">${planet ? 'Gezegen dönüyor · bir karta dokun' : 'Desteden kart çek'} · <kbd>←</kbd><kbd>→</kbd> gezin · <kbd>Esc</kbd> bırak</div>`;
     $('#flipBtn').disabled = true;
   } else {
-    const [w, pos, tr, def, ex] = UNITS[store.unit][i];
-    const b = boxOf(uid(store.unit, i));
+    const it = ringItems[i];
+    if (!it) return;
+    const [w, pos, tr, def, ex] = it.entry;
+    const b = it.box;
+    prefetchWord(w);             // ses hazır olsun: dokununca hemen okunsun
     info.innerHTML = `
       <div class="od-word">${w} <span class="pos">${POS_TR[pos]}</span>
-        <span class="boxchip" style="--bc:${BOX_COLORS[Math.max(0, b - 1)]}">Kutu ${b || '–'}</span></div>
+        <span class="boxchip" style="--bc:${BOX_COLORS[Math.max(0, b - 1)]}">Kutu ${b || '–'}</span>
+        ${planet ? `<span class="od-uni">Ünite ${it.u + 1}</span>` : ''}</div>
       <div class="od-tr">${tr}</div>
       <div class="od-def">${def}</div>
       <div class="od-ex">“${ex}”</div>`;
@@ -715,7 +727,7 @@ async function toggleListen() {
 function speakFocused(silent = false) {
   const i = scene?.focusIndex;
   if (i == null) return;
-  const it = ringForMode()[i];
+  const it = ringItems[i];
   if (it) trySpeak(it.entry[0], silent);
 }
 function updateSpeakFab() {
@@ -744,6 +756,13 @@ function syncCardTools() {
   $('#cardNextBtn').disabled = !on;
   $('#cardFlipBtn').disabled = !on;
   if (on) $('#cardFlipBtn').querySelector('span').textContent = scene.flipped ? 'Ön yüz' : 'Çevir';
+  if (on) prefetchFocused();     // ses hazır olsun: dokununca anında okunsun
+}
+function prefetchFocused() {
+  const i = scene?.focusIndex;
+  if (i == null) return;
+  const it = ringItems[i];
+  if (it) prefetchWord(it.entry[0]);
 }
 function setSound(on) {
   store.sound = on; save();

@@ -1,5 +1,11 @@
 // Sentezlenmiş ses motoru — tüm sesler görünür olaylara bağlıdır.
 let ctx = null, master = null, ambient = null, speech = null, enabled = true;
+let el = null, elUrl = null;
+export const onMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
+// iOS: Web Audio varsayılan olarak "ambient" oturumda çalışır ve telefon sessize
+// alınmışsa hiç ses vermez. Medya oturumunu "playback" yapınca ses duyulur.
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* eski Safari */ }
 
 function ensure() {
   if (ctx) return true;
@@ -21,6 +27,30 @@ export function unlock() {
   if (!ensure()) return;
   if (ctx.state === 'suspended') ctx.resume();
   startAmbient();
+  primeMedia();
+}
+
+// Telefonda tek bir <audio> öğesi kullanıcı hareketiyle bir kez "açılır";
+// sonra gelen WAV'lar aynı öğede çalınır (iOS otomatik oynatma kilidi bunu gerektirir).
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=';
+function mediaEl() {
+  if (!el) {
+    el = new Audio();
+    el.preload = 'auto';
+    el.setAttribute('playsinline', '');
+    el.crossOrigin = 'anonymous';
+  }
+  return el;
+}
+function primeMedia() {
+  const a = mediaEl();
+  if (a.dataset.primed) return;
+  a.dataset.primed = '1';
+  a.muted = true;
+  a.src = SILENT_WAV;
+  const p = a.play();
+  const done = () => { try { a.pause(); } catch (e) { /* yok */ } a.muted = false; };
+  if (p && p.then) p.then(done).catch(done); else done();
 }
 
 export function setEnabled(on) {
@@ -91,6 +121,7 @@ let curSrc = null;
 export function stopSpeech() {            // çalan konuşmayı kes
   try { curSrc?.stop(); } catch (e) { /* zaten durmuş */ }
   curSrc = null;
+  try { if (el && !el.paused) el.pause(); } catch (e) { /* yok */ }
 }
 function playBuffer(buf) {
   return new Promise(async (resolve, reject) => {
@@ -99,6 +130,12 @@ function playBuffer(buf) {
     // Otomatik oynatma kısıtı yüzünden bağlam askıda kalabilir; ses başlamadan önce aç.
     if (ctx.state !== 'running') {
       try { await ctx.resume(); } catch (e) { /* kullanıcı hareketi yok */ }
+    }
+    if (ctx.state !== 'running') {           // sessizce hiçbir şey çalmasın diye hata ver
+      const err = new Error('Ses bağlamı açılamadı');
+      err.code = 'locked';
+      reject(err);
+      return;
     }
     const src = ctx.createBufferSource();
     src.buffer = buf;
@@ -115,6 +152,28 @@ function b64Bytes(b) {
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
   return u;
 }
+export async function playWavElement(base64) {
+  const a = mediaEl();
+  try { a.pause(); } catch (e) { /* yok */ }
+  if (elUrl) { URL.revokeObjectURL(elUrl); elUrl = null; }
+  elUrl = URL.createObjectURL(new Blob([b64Bytes(base64)], { type: 'audio/wav' }));
+  a.muted = false;
+  a.src = elUrl;
+  const done = new Promise((res, rej) => {
+    a.onended = () => res();
+    a.onerror = () => { const err = new Error('Ses biçimi çalınamadı'); err.code = 'audio'; rej(err); };
+  });
+  try {
+    await a.play();
+  } catch (e) {
+    const err = new Error('Ses için dokunma gerekiyor');
+    err.code = 'locked';
+    throw err;
+  }
+  await done;
+  if (elUrl) { URL.revokeObjectURL(elUrl); elUrl = null; }
+}
+
 export async function playWav(base64) {
   if (!ensure()) throw new Error('Web Audio desteklenmiyor');
   const buf = await ctx.decodeAudioData(b64Bytes(base64).buffer);

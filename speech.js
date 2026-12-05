@@ -6,7 +6,7 @@
 //
 // Sunucu tarafı: worker/ (bkz. worker/README.md)
 // Günlük üretim sınırı sunucuda uygulanır (IP başına); burada yalnızca bilgi amaçlı tutulur.
-import { playWav, playPcm, stopSpeech } from './audio.js?v=9';
+import { playWav, playPcm, playWavElement, onMobile, stopSpeech } from './audio.js?v=10';
 
 const K_VOICE = 'ky-gemini-voice';
 const K_AUTO = 'ky-gemini-auto';
@@ -110,12 +110,43 @@ async function getAudio(text, passage) {
   return item;
 }
 
+// ── sistem sesi ──
+// Ağ yavaşsa, sunucu düşükse ya da otomatik oynatma kilitliyse kelimeyi
+// tarayıcının kendi sesiyle hemen okur (iOS/Android'de her zaman çalışır).
+const synth = window.speechSynthesis || null;
+export function speakSystem(text) {
+  if (!synth || !text) return false;
+  try {
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(String(text).slice(0, 400));
+    u.lang = 'en-US';
+    u.rate = 0.92;
+    let vs = [];
+    try { vs = synth.getVoices() || []; } catch (e) { vs = []; }
+    const pick = vs.find(v => /en[-_]US/i.test(v.lang) && /samantha|aria|jenny|google|natural|premium|enhanced/i.test(v.name))
+      || vs.find(v => /^en[-_]US/i.test(v.lang)) || vs.find(v => /^en[-_]/i.test(v.lang));
+    if (pick) u.voice = pick;
+    synth.speak(u);
+    return true;
+  } catch (e) { return false; }
+}
+
 async function playItem(item) {
   if (item.kind === 'wav') {
+    if (onMobile) {
+      // telefonda sessize alma anahtarı Web Audio'yu keser; medya öğesinde ses duyulur
+      try { await playWavElement(item.data); return; } catch (e) { /* Web Audio'ya düş */ }
+    }
     try { await playWav(item.data); }
-    catch (e) { await playPcm(item.data, 24000); } // başlık biçimi ters giderse ham PCM dene
+    catch (e) {
+      await playWavElement(item.data);            // Web Audio kilitliyse medya öğesine düş
+    }
   } else {
-    await playPcm(item.data, item.rate || 24000);
+    try { await playPcm(item.data, item.rate || 24000); }
+    catch (e) {
+      if (item.rate && item.rate !== 24000) await playPcm(item.data, 24000);
+      else throw e;
+    }
   }
 }
 
@@ -128,6 +159,7 @@ async function ensureReady() {
 
 export async function speakWord(word, { silent = false } = {}) {
   if (!(await ttsReady)) {
+    if (speakSystem(word)) return;
     if (silent) return;
     const err = new Error('Seslendirme sunucusuna ulaşılamadı');
     err.code = 'nokey';
@@ -135,12 +167,32 @@ export async function speakWord(word, { silent = false } = {}) {
   }
   stopPassage();                  // kelime okuması süren metin okumasını kes
   listener?.('busy');
+  let sysSpoke = false, started = false;
+  // sunucu sesi 1.5 sn'de gelmezse kelimeyi hemen sistem sesiyle duyur
+  const timer = setTimeout(() => { if (!started && speakSystem(word)) sysSpoke = true; }, 2000);
   try {
     const item = await getAudio(word, false);
+    clearTimeout(timer);
+    if (sysSpoke) return;          // kelime zaten okundu; sesi üst üste bindirme
+    started = true;
     await playItem(item);
+  } catch (e) {
+    clearTimeout(timer);
+    if (!started && speakSystem(word)) return;   // sessiz kalma: sistem sesiyle oku
+    throw e;
   } finally {
+    clearTimeout(timer);
     listener?.('idle');
   }
+}
+
+// Odaklanan kelimenin sesini önceden indir: dokununca anında çalsın.
+export function prefetchWord(word) {
+  if (!word) return;
+  if (left <= 6) return;
+  const ck = 'w|' + `${voice}|${word}`;
+  if (cache.has(ck) || inflight.has(ck)) return;
+  getAudio(word, false).catch(() => { /* ön yükleme başarısız: sesli okumada yeniden denenir */ });
 }
 
 // ── kitap metni okuma: paragraflar sırayla okunur ──

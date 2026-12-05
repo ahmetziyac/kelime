@@ -209,6 +209,7 @@ body.ready #dock { opacity: 1; }
 .od-meta { font: 600 13px var(--font-b); color: var(--muted); margin-top: 4px; }
 .od-hint { font: 500 12px var(--font-b); color: var(--muted); margin-top: 8px; }
 .od-word { font: 700 24px var(--font-d); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.od-uni { font: 600 11px var(--font-b); color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
 .pos {
   font: 700 11px var(--font-b); color: var(--accent);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);

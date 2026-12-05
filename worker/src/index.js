@@ -334,6 +334,16 @@ export default {
     const day = dayKey();
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
 
+    // kelime sesleri KV'de tutulur: aynı kelime üretilmez (hız + maliyet).
+    // Önbellek isabeti kotadan düşmez; bu yüzden kotadan önce bakılır.
+    const cacheKey = input.passage ? null : `tts:${input.voice}:${input.text.toLowerCase()}`;
+    try {
+      if (cacheKey && env.RATE) {
+        const hit = await env.RATE.get(cacheKey, 'json');
+        if (hit?.data) return json(hit, 200, { ...cors, 'X-TTS-Cache': '1', 'X-TTS-Limit': String(IP_DAILY) });
+      }
+    } catch (e) { /* KV okunamadı: üretime devam */ }
+
     // günlük üst sınır (tüm site)
     const usedAll = await readCount(env, `all:${day}`);
     if (usedAll >= GLOBAL_DAILY) {
@@ -349,6 +359,10 @@ export default {
       const out = await synth(env, input.text, input.passage, input.voice);
       const ipUsed = await bump(env, `ip:${ip}:${day}`);
       await bump(env, `all:${day}`);
+      if (cacheKey && out?.data) {
+        try { await env.RATE.put(cacheKey, JSON.stringify(out), { expirationTtl: 15552000 }); }
+        catch (e) { /* önbellek yazılamadı: ses yine de döner */ }
+      }
       const hid = { ...cors, 'X-TTS-Left': String(Math.max(0, IP_DAILY - ipUsed)), 'X-TTS-Limit': String(IP_DAILY) };
       return json(out, 200, hid);
     } catch (e) {
