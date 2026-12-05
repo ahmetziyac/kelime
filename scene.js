@@ -17,7 +17,7 @@ const CARD_W = 2.3, CARD_H = 3.16;
 const TEX_W = 512, TEX_H = 704;
 
 // deste: kartlar tek bir paket hâlinde üst üste durur
-const DECK_Z = -1.55;    // paketin ön yüzü (kamera +z'den bakar)
+const DECK_Z = -0.9;    // paketin ön yüzü (kamera +z'den bakar)
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -216,21 +216,21 @@ export async function createScene(canvas, initialSettings) {
     return texCache.get(key);
   }
 
-  // destedeki kartın hedef konumu (slot 0 en üstte)
-  // ilk birkaç kartın kenarı görünür; gerisi paketin içinde kalır
+  // destedeki kartın hedefi (slot 0 en üstte)
+  // ilk birkaç kartın kenarı ince bir yığın gibi görünür; gerisi paketin içinde kalır
   function stackTarget(c) {
     const s = c.slot;
-    const e = Math.min(s, 4);
+    const e = Math.min(s, 3);
     return {
-      x: c.j.x + e * 0.034,
-      y: c.j.y - e * 0.030,
-      z: DECK_Z - s * 0.02,
-      r: c.j.r + e * 0.005,
+      x: c.j.x + e * 0.022,
+      y: c.j.y - e * 0.018,
+      z: DECK_Z - s * 0.022,
+      r: c.j.r + e * 0.004,
       s: 1
     };
   }
-  // çekilen kartın hedefi: paketin önünde, hafif yukarıda
-  const FOCUS_POS = { x: 0, y: 0.38, z: 0.25, r: 0, s: 1.04 };
+  // çekilen kartın hedefi: paketin önünde, tam ortada
+  const FOCUS_POS = { x: 0, y: 0, z: 0, r: 0, s: 1 };
 
   function setCards(list, boxFn) {
     for (const c of cards) {
@@ -309,16 +309,55 @@ export async function createScene(canvas, initialSettings) {
   function shake(i) { if (cards[i]) cards[i].shake = 1; }
   function burst() { /* sade kart görünümü: parçacık yok */ }
 
-  // ── kamera: kartı ekrana sığdır ──
-  function fitCamera() {
+  // ── kamera: kartı üst çubuk ile alt paneller arasına sığdır ──
+  // kart her zaman aynı yerde ve aynı boyutta durur; destedekiler arkada kalır
+  function measureFrame() {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
-    const aspect = Math.max(0.2, w / Math.max(1, h));
+    let topPx = 12;
+    for (const sel of ['#topbar', '#modes']) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height < 4) continue;
+      topPx = Math.max(topPx, r.bottom + 12);
+    }
+    let bottomPx = h - 20, rightPx = w - 12;
+    for (const sel of ['#dock', '#controlPanel']) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height < 4) continue;
+      if (r.top >= h * 0.3) bottomPx = Math.min(bottomPx, r.top - 12);   // altta duran panel
+      else if (r.left > w * 0.5 && r.height > h * 0.35) rightPx = Math.min(rightPx, r.left - 12); // yandaki panel
+    }
+    return { w, h, topPx, bottomPx, rightPx, leftPx: 12 };
+  }
+
+  let frameSig = '';
+  function fitCamera() {
+    const { w, h, topPx, bottomPx, leftPx, rightPx } = measureFrame();
+    if (!w || !h) return;
+    frameSig = `${w}x${h}:${Math.round(topPx)}:${Math.round(bottomPx)}:${Math.round(rightPx)}`;
+
+    const availH = Math.max(140, bottomPx - topPx);
+    const availW = Math.max(140, rightPx - leftPx);
+
+    // hedef kart yüksekliği (piksel): alana sığ, masaüstünde gereksiz büyümesin
+    let targetH = Math.min(availH * 0.98, 620);
+    const targetW = targetH * (CARD_W / CARD_H);
+    if (targetW > availW * 0.98) targetH *= (availW * 0.98) / targetW;
+
     const halfFov = (camera.fov * Math.PI / 180) / 2;
-    const margin = 1.52;
-    const distH = (CARD_H * margin / 2) / Math.tan(halfFov);
-    const distW = (CARD_W * margin / 2) / (Math.tan(halfFov) * aspect);
-    camera.position.set(0, 0, Math.max(distH, distW) + 0.25);
+    const tan = Math.tan(halfFov);
+    const d = (CARD_H * h) / (2 * tan * Math.max(80, targetH));
+
+    camera.position.set(0, 0, d);
     camera.lookAt(0, 0, 0);
+    // kartı serbest alanın ortasına oturt (lens kaydırma)
+    const sx = (leftPx + rightPx) / 2 - w / 2;
+    const sy = (topPx + bottomPx) / 2 - h / 2;
+    camera.setViewOffset(w, h, -Math.round(sx), -Math.round(sy), w, h);
+    camera.updateProjectionMatrix();
   }
 
   function applyQuality() {
@@ -393,7 +432,7 @@ export async function createScene(canvas, initialSettings) {
   canvas.addEventListener('pointerleave', () => { hoverIndex = null; });
 
   // ── ana döngü ──
-  let raf = 0;
+  let raf = 0, fitTick = 0;
   function tick() {
     raf = requestAnimationFrame(tick);
     const dt = Math.min(clock.getDelta(), 0.05);
@@ -404,11 +443,6 @@ export async function createScene(canvas, initialSettings) {
     cards.forEach((c, i) => {
       const isFocus = i === focusIndex;
       const tgt = isFocus ? FOCUS_POS : stackTarget(c);
-
-      // paketin en üst kartı fare altında hafifçe kalkar
-      if (!isFocus && focusIndex == null && c.slot === 0 && hoverIndex === i) {
-        tgt.y += 0.10; tgt.z += 0.16; tgt.s = 1.015;
-      }
 
       c.shake = Math.max(0, c.shake - dt * 2.2);
       const sx = c.shake > 0 ? Math.sin(elapsed * 46) * 0.09 * c.shake : 0;
@@ -427,6 +461,13 @@ export async function createScene(canvas, initialSettings) {
     });
 
     composer.render();
+
+    // panel/çubuk animasyonları bitince kadrajı tazele
+    if (++fitTick % 20 === 0) {
+      const m = measureFrame();
+      const sig = `${m.w}x${m.h}:${Math.round(m.topPx)}:${Math.round(m.bottomPx)}:${Math.round(m.rightPx)}`;
+      if (sig !== frameSig) fitCamera();
+    }
   }
 
   // ── postprocessing (kart kenarındaki hafif parlaklık) ──

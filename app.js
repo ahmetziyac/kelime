@@ -1,6 +1,6 @@
 import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
-import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=2';
+import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=8';
 import { unlock, setEnabled, sfx } from './audio.js?v=9';
 import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES } from './speech.js?v=10';
 import { fetchMeaning, cachedMeaning } from './define.js?v=1';
@@ -88,6 +88,7 @@ function setMode(m) {
   else { session = null; quiz = null; rebuildRing(); }
   if (m === 'stats') renderStats();
   if (m === 'read') renderRead();
+  scene?.reframe();          // alt panel değişince kartı yeniden kadraja al
   sfx.tick();
 }
 
