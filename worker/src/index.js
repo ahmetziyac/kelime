@@ -166,6 +166,29 @@ async function synth(env, text, passage, voice) {
 // ── sözlük: listede olmayan kelimeler için kısa Türkçe karşılık ──
 const DEFINE_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
 
+// sunucudan gelen ham cevabı { pos, tr } hâline getirir
+// model bazen "isim|anlam" bazen "isim: anlam" yazıyor; ikisini de kabul et
+const POS_KEYS = new Map([
+  ['isim', 'isim'], ['ad', 'isim'], ['fiil', 'fiil'], ['eylem', 'fiil'],
+  ['sifat', 'sıfat'], ['zarf', 'zarf'], ['edat', 'edat'], ['deyim', 'deyim']
+]);
+function parseTranslation(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return null;
+  s = s.replace(/```[a-z]*/gi, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^[-*•\d.\s]+/, '').replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim();
+  let pos = '', tr = s;
+  const m = s.match(/^([^|:]{2,24}?)\s*[|:]\s*(.+)$/);
+  if (m) { pos = m[1].trim().toLowerCase(); tr = m[2]; }
+  tr = tr.replace(/^["'“”‘’]|["'“”‘’]$/g, '').replace(/[.;]+$/, '').trim();
+  if (!tr) return null;
+  // Türkçe büyük harf ve aksan farklarını eşitle (İSİM → isim)
+  const key = pos.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i').replace(/[^a-z]/g, '');
+  pos = POS_KEYS.get(key) || '';
+  if (tr.length > 48) tr = tr.slice(0, 48).replace(/[,;]\s*[^,;]*$/, '').trim();
+  return { pos, tr };
+}
+
 async function translateWord(env, word, sentence) {
   const prompt = [
     'Sen İngilizce öğrenen Türkler için kısa bir sözlüksün.',
@@ -193,10 +216,9 @@ async function translateWord(env, word, sentence) {
       if (!res.ok) { lastErr = new TtsError(await errText(res), 'upstream', 502); continue; }
       const j = await res.json();
       const raw = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(' ').trim();
-      const [posRaw, ...rest] = raw.split('|');
-      const tr = rest.join('|').trim().replace(/^["'“]|["'”]$/g, '').replace(/\.$/, '').trim();
-      if (!tr) { lastErr = new TtsError('Anlam alınamadı', 'upstream', 502); continue; }
-      return { pos: (posRaw || '').trim().toLowerCase(), tr };
+      const out = parseTranslation(raw);
+      if (!out) { lastErr = new TtsError('Anlam alınamadı', 'upstream', 502); continue; }
+      return out;
     } catch (e) { lastErr = e; }
   }
   throw lastErr || new TtsError('Anlam alınamadı', 'upstream', 502);
