@@ -812,10 +812,6 @@ function speakFocused(silent = false) {
   const it = ringItems[i];
   if (it) trySpeak(it.entry[0], silent);
 }
-function updateSpeakFab() {
-  const ok = scene && scene.focusIndex != null && (mode === 'orbit' || mode === 'study' || mode === 'quiz');
-  $('#speakFab').hidden = !ok;
-}
 function updateStreakChip() {
   const n = streak();
   $('#streakChip').innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M12 2c1 4-3 5-3 9a3 3 0 0 0 6 0c0-1-.5-2-.5-2s2.5 1.5 2.5 5a5 5 0 0 1-10 0C7 8 11 7 12 2z"/></svg>${n} gün`;
@@ -829,13 +825,14 @@ function closeDrawers() {
   $('#scrim').classList.remove('show');
 }
 
-// kartın altındaki iki düğme: kart değiştir · çevir
+// kartın altındaki üç düğme: kart değiştir · oku · çevir
 function syncCardTools() {
   const bar = $('#cardTools');
   if (!bar) return;
   const on = mode === 'orbit' && !!scene && scene.focusIndex != null;
   bar.classList.toggle('on', on);
   $('#cardNextBtn').disabled = !on;
+  $('#cardSpeakBtn').disabled = !on;
   $('#cardFlipBtn').disabled = !on;
   if (on) $('#cardFlipBtn').querySelector('span').textContent = scene.flipped ? 'Ön yüz' : 'Çevir';
   if (on) prefetchFocused();     // ses hazır olsun: dokununca anında okunsun
@@ -877,7 +874,7 @@ async function boot() {
   });
   scene.onFlip(f => {
     if (mode === 'study') renderStudyDock();
-    updateSpeakFab(); syncCardTools();
+    syncCardTools();
     if (!f && getAuto() && mode !== 'quiz') speakFocused(true);
   });
   // boşluğa tıklayınca çekilen kart desteye geri döner
@@ -964,7 +961,7 @@ async function boot() {
   document.addEventListener('pointerdown', () => unlock(), { once: true });
 
   // telaffuz
-  $('#speakFab').onclick = () => { unlock(); speakFocused(); };
+  $('#cardSpeakBtn').onclick = () => { unlock(); speakFocused(); };
   onTts(s => document.body.classList.toggle('tts-busy', s === 'busy'));
 
   // klavye
