@@ -1,6 +1,6 @@
 import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
-import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js';
+import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=2';
 import { unlock, setEnabled, sfx } from './audio.js?v=9';
 import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES } from './speech.js?v=10';
 import { fetchMeaning, cachedMeaning } from './define.js?v=1';
@@ -103,7 +103,7 @@ function renderOrbitDock() {
     info.innerHTML = `
       <div class="od-unit">Ünite ${store.unit + 1} <span>· ${UNITS[store.unit].length} kelime</span></div>
       <div class="od-meta"><b style="color:var(--accent2)">${due}</b> bugün tekrar · <b style="color:var(--ok)">${learned}</b> öğrenildi</div>
-      <div class="od-hint">Bir karta tıkla ya da <kbd>←</kbd><kbd>→</kbd> ile gezin</div>`;
+      <div class="od-hint">Desteden kart çek · <kbd>←</kbd><kbd>→</kbd> gezin · <kbd>Esc</kbd> bırak</div>`;
     $('#flipBtn').disabled = true;
   } else {
     const [w, pos, tr, def, ex] = UNITS[store.unit][i];
@@ -774,6 +774,14 @@ async function boot() {
     store.settings.dist = +d.toFixed(1);
     $('#ctlDist').value = d; $('#ctlDistVal').textContent = d.toFixed(1);
     save();
+  });
+  // boşluğa tıklayınca çekilen kart desteye geri döner
+  scene.onEmpty(() => {
+    if (mode === 'orbit' && scene.focusIndex != null) {
+      scene.focus(null);
+      renderOrbitDock();
+      sfx.tick();
+    }
   });
   scene.reframe();
 
