@@ -1,6 +1,6 @@
 import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
-import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=11';
+import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=13';
 import { unlock, setEnabled, sfx } from './audio.js?v=9';
 import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES } from './speech.js?v=10';
 import { fetchMeaning, cachedMeaning } from './define.js?v=1';
@@ -17,6 +17,7 @@ const shuffle = a => { const r = [...a]; for (let i = r.length - 1; i > 0; i--) 
 const DEFAULT_SETTINGS = { autoRotate: true, speed: 0.8, particles: 900, bloom: 0.55, radius: 6.6, dist: 13.5, fog: 0.016, theme: 'gece', quality: 'high', grid: true };
 
 let store = load();
+if (!(store.unit === -1 || (Number.isInteger(store.unit) && store.unit >= 0 && store.unit < UNITS.length))) store.unit = 0;
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
@@ -36,7 +37,10 @@ function save() {
 const P = id => store.progress[id];
 const boxOf = id => P(id)?.box || 0;
 const isDue = id => { const p = P(id); return !p || p.due <= todayStr(); };
-const scopeIds = () => store.scope.flatMap(u => UNITS[u].map((_, i) => uid(u, i)));
+const ALL_IDS = UNITS.flatMap((u, ui) => u.map((_, i) => uid(ui, i)));
+// destenin kaynağı: store.unit === -1 → tüm dersler, aksi hâlde tek ders
+const deckIds = () => store.unit === -1 ? ALL_IDS : UNITS[store.unit].map((_, i) => uid(store.unit, i));
+const scopeIds = deckIds;   // çalışma oturumu da aynı desteyi kullanır
 const entryOf = id => { const [u, i] = id.split(':').map(Number); return { id, u, i, entry: UNITS[u][i], box: boxOf(id) }; };
 
 function streak() {
@@ -64,7 +68,7 @@ let session = null, quiz = null;
 function ringForMode() {
   if (mode === 'study' && session) return session.queue.map(entryOf);
   if (mode === 'quiz' && quiz) return quiz.qs.map(q => entryOf(q.id));
-  return UNITS[store.unit].map((_, i) => entryOf(uid(store.unit, i)));
+  return deckIds().map(entryOf);
 }
 function rebuildRing() {
   scene.setCards(ringForMode(), it => it.box);
@@ -89,6 +93,7 @@ function setMode(m) {
   if (m === 'stats') renderStats();
   if (m === 'read') renderRead();
   scene?.reframe();          // alt panel değişince kartı yeniden kadraja al
+  syncCardTools();
   sfx.tick();
 }
 
@@ -327,6 +332,22 @@ function drawBars(canvas, data, maxSlots) {
 function renderUnits() {
   const grid = $('#unitsGrid');
   grid.innerHTML = '';
+
+  // tüm dersler: 600 kelimenin tamamı tek destede
+  const allLearned = ALL_IDS.filter(id => boxOf(id) >= 3).length;
+  const allTile = document.createElement('div');
+  allTile.className = 'unit-tile all' + (store.unit === -1 ? ' current' : '');
+  allTile.innerHTML = `
+    <button class="ut-main">
+      <span class="ut-n">★</span>
+      <span class="ut-info"><b>${allLearned}/600</b> öğrenildi · tüm dersler</span>
+      <span class="ut-bar"><i style="width:${(allLearned / 600) * 100}%"></i></span>
+    </button>
+    <button class="ut-check ${store.unit === -1 ? 'on' : ''}" title="Tüm derslerin kelimelerini desteye koy">✓</button>`;
+  allTile.querySelector('.ut-main').onclick = () => pickDeck(-1);
+  allTile.querySelector('.ut-check').onclick = () => pickDeck(-1);
+  grid.appendChild(allTile);
+
   UNITS.forEach((u, ui) => {
     const ids = u.map((_, i) => uid(ui, i));
     const due = ids.filter(isDue).length;
@@ -339,23 +360,28 @@ function renderUnits() {
         <span class="ut-info"><b>${l}/20</b> öğrenildi · <i style="color:var(--accent2)">${due} tekrar</i></span>
         <span class="ut-bar"><i style="width:${(l / 20) * 100}%"></i></span>
       </button>
-      <button class="ut-check ${store.scope.includes(ui) ? 'on' : ''}" title="Çalışma kapsamına ekle/çıkar">✓</button>`;
-    tile.querySelector('.ut-main').onclick = () => {
-      store.unit = ui; save(); closeDrawers(); setMode('orbit'); sfx.focus();
-    };
-    tile.querySelector('.ut-check').onclick = () => {
-      const s = new Set(store.scope);
-      s.has(ui) ? s.delete(ui) : s.add(ui);
-      if (!s.size) s.add(ui);
-      store.scope = [...s].sort((a, b) => a - b);
-      save(); renderUnits(); renderScopeLabel(); sfx.tick();
-    };
+      <button class="ut-check ${store.unit === ui ? 'on' : ''}" title="Sadece bu dersin kelimelerini desteye koy">✓</button>`;
+    tile.querySelector('.ut-main').onclick = () => pickDeck(ui);
+    tile.querySelector('.ut-check').onclick = () => pickDeck(ui);
     grid.appendChild(tile);
   });
   renderScopeLabel();
 }
+
+// desteyi tek bir derse ya da tüm derslere çevirir
+function pickDeck(ui) {
+  store.unit = ui; save();
+  renderUnits();
+  closeDrawers();
+  setMode('orbit');
+  toast(ui === -1 ? 'Tüm dersler destede' : `Ünite ${ui + 1} destede`);
+  sfx.focus();
+}
+
 function renderScopeLabel() {
-  $('#scopeLabel').textContent = store.scope.length === 30 ? 'Tüm üniteler' : store.scope.length === 1 ? `Ünite ${store.scope[0] + 1}` : `${store.scope.length} ünite`;
+  const el = $('#scopeLabel');
+  if (!el) return;
+  el.textContent = store.unit === -1 ? 'Tüm dersler' : `Ünite ${store.unit + 1}`;
 }
 
 // ── okuma ──
@@ -554,7 +580,8 @@ function renderWords(filter = '', onlyUnit = null) {
   const rows = [];
   UNITS.forEach((u, ui) => u.forEach((w, i) => {
     if (f && !w[0].toLowerCase().includes(f) && !w[2].toLowerCase().includes(f)) return;
-    if (!f && ui !== (onlyUnit ?? store.unit)) return;
+    if (!f && onlyUnit != null && ui !== onlyUnit) return;
+    if (!f && onlyUnit == null && store.unit !== -1 && ui !== store.unit) return;
     rows.push({ ui, i, w });
   }));
   rows.slice(0, 200).forEach(({ ui, i, w }) => {
@@ -567,8 +594,14 @@ function renderWords(filter = '', onlyUnit = null) {
       <span class="wr-u">Ü${ui + 1}</span><span class="wr-b" style="--bc:${BOX_COLORS[Math.max(0, b - 1)]}">${b || '·'}</span>
       <button class="wr-speak" aria-label="${w[0]} kelimesini oku">${SPEAK_ICON}</button>`;
     const openRow = () => {
-      store.unit = ui; save(); closeDrawers(); setMode('orbit');
-      setTimeout(() => { scene.focus(i); renderOrbitDock(); sfx.focus(); }, 60);
+      closeDrawers();
+      if (store.unit !== -1 && store.unit !== ui) { store.unit = ui; save(); renderUnits(); }
+      setMode('orbit');
+      setTimeout(() => {
+        const k = deckIds().indexOf(uid(ui, i));
+        if (k >= 0) scene.focus(k);
+        renderOrbitDock(); syncCardTools(); sfx.focus();
+      }, 60);
     };
     el.onclick = openRow;
     el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openRow(); } };
@@ -581,20 +614,15 @@ function renderWords(filter = '', onlyUnit = null) {
 // ── kontroller ──
 function bindControls() {
   const s = store.settings;
-  const map = [
-    ['ctlSpeed', 'speed', v => +v, v => v.toFixed(1)],
-    ['ctlParticles', 'particles', v => +v, v => v],
-    ['ctlBloom', 'bloom', v => +v, v => v.toFixed(2)],
-    ['ctlRadius', 'radius', v => +v, v => v.toFixed(1)],
-    ['ctlDist', 'dist', v => +v, v => v.toFixed(1)],
-    ['ctlFog', 'fog', v => +v, v => v.toFixed(3)]
-  ];
+  const map = [];
+  // yörünge sahnesi sadeleşti: kamera/parçacık/sis ayarları kaldırıldı
   for (const [id, key, parse, fmt] of map) {
     const el = $('#' + id), lab = $('#' + id + 'Val');
-    el.value = s[key]; lab.textContent = fmt(s[key]);
+    if (!el) continue;
+    el.value = s[key]; if (lab) lab.textContent = fmt(s[key]);
     el.oninput = () => {
       const v = parse(el.value);
-      store.settings[key] = v; lab.textContent = fmt(v);
+      store.settings[key] = v; if (lab) lab.textContent = fmt(v);
       scene.setSettings({ [key]: v }); save();
     };
   }
@@ -602,12 +630,6 @@ function bindControls() {
   $('#ctlTheme').onchange = e => { store.settings.theme = e.target.value; applyTheme(); scene.setSettings({ theme: e.target.value }); save(); sfx.tick(); };
   $('#ctlQuality').value = s.quality;
   $('#ctlQuality').onchange = e => { store.settings.quality = e.target.value; scene.setSettings({ quality: e.target.value }); save(); };
-  const toggles = [['ctlAuto', 'autoRotate'], ['ctlGrid', 'grid']];
-  for (const [id, key] of toggles) {
-    const el = $('#' + id);
-    el.checked = s[key];
-    el.onchange = () => { store.settings[key] = el.checked; scene.setSettings({ [key]: el.checked }); save(); sfx.tick(); };
-  }
   // telaffuz (Gemini)
   const ttsVoiceEl = $('#ctlTtsVoice'), ttsAutoEl = $('#ctlTtsAuto');
   ttsVoiceEl.innerHTML = VOICES.map(([n, d]) => `<option value="${n}">${n} · ${d}</option>`).join('');
@@ -616,27 +638,8 @@ function bindControls() {
   ttsAutoEl.onchange = () => { setAuto(ttsAutoEl.checked); sfx.tick(); };
   $('#ctlTtsTest').onclick = () => {
     unlock();
-    const word = scene?.focusIndex != null ? ringForMode()[scene.focusIndex].entry[0] : 'orbit';
+    const word = scene?.focusIndex != null ? ringForMode()[scene.focusIndex]?.entry[0] : 'orbit';
     trySpeak(word);
-  };
-  $('#ctlReset').onclick = () => {
-    store.settings = { ...DEFAULT_SETTINGS }; save(); applyTheme();
-    scene.setSettings({ ...DEFAULT_SETTINGS }); syncControls(); sfx.focus(); toast('Ayarlar sıfırlandı');
-  };
-  $('#ctlRandom').onclick = () => {
-    const themes = Object.keys(THEMES);
-    const r = {
-      speed: +(0.3 + Math.random() * 1.5).toFixed(1),
-      particles: Math.round((300 + Math.random() * 1500) / 100) * 100,
-      bloom: +(0.2 + Math.random() * 1).toFixed(2),
-      radius: +(5.4 + Math.random() * 3).toFixed(1),
-      fog: +(0.004 + Math.random() * 0.03).toFixed(3),
-      theme: themes[Math.floor(Math.random() * themes.length)],
-      autoRotate: Math.random() > 0.3,
-      grid: Math.random() > 0.4
-    };
-    store.settings = { ...store.settings, ...r }; save(); applyTheme();
-    scene.setSettings(r); syncControls(); sfx.focus(); toast('Rastgele görünüm uygulandı');
   };
   $('#ctlExport').onclick = () => {
     const blob = new Blob([JSON.stringify({ progress: store.progress, days: store.days, exported: todayStr() }, null, 2)], { type: 'application/json' });
@@ -656,14 +659,8 @@ function bindControls() {
 
 function syncControls() {
   const s = store.settings;
-  $('#ctlSpeed').value = s.speed; $('#ctlSpeedVal').textContent = s.speed.toFixed(1);
-  $('#ctlParticles').value = s.particles; $('#ctlParticlesVal').textContent = s.particles;
-  $('#ctlBloom').value = s.bloom; $('#ctlBloomVal').textContent = s.bloom.toFixed(2);
-  $('#ctlRadius').value = s.radius; $('#ctlRadiusVal').textContent = s.radius.toFixed(1);
-  $('#ctlDist').value = s.dist; $('#ctlDistVal').textContent = s.dist.toFixed(1);
-  $('#ctlFog').value = s.fog; $('#ctlFogVal').textContent = s.fog.toFixed(3);
-  $('#ctlTheme').value = s.theme; $('#ctlQuality').value = s.quality;
-  $('#ctlAuto').checked = s.autoRotate; $('#ctlGrid').checked = s.grid;
+  $('#ctlTheme').value = s.theme;
+  $('#ctlQuality').value = s.quality;
 }
 
 // ── yardımcı UI ──
@@ -734,7 +731,19 @@ function closeDrawers() {
   hideWordTooltip();
   $('#unitsDrawer').classList.remove('open');
   $('#wordDrawer').classList.remove('open');
+  $('#settingsDrawer').classList.remove('open');
   $('#scrim').classList.remove('show');
+}
+
+// kartın altındaki iki düğme: kart değiştir · çevir
+function syncCardTools() {
+  const bar = $('#cardTools');
+  if (!bar) return;
+  const on = mode === 'orbit' && !!scene && scene.focusIndex != null;
+  bar.classList.toggle('on', on);
+  $('#cardNextBtn').disabled = !on;
+  $('#cardFlipBtn').disabled = !on;
+  if (on) $('#cardFlipBtn').querySelector('span').textContent = scene.flipped ? 'Ön yüz' : 'Çevir';
 }
 function setSound(on) {
   store.sound = on; save();
@@ -760,27 +769,21 @@ async function boot() {
     if (mode === 'orbit') {
       if (scene.focusIndex === i) { scene.flip(); sfx.flip(); }
       else { scene.focus(i); sfx.focus(); }
-      renderOrbitDock();
+      renderOrbitDock(); syncCardTools();
     } else if (mode === 'study') {
       if (scene.focusIndex === i && session?.active) { scene.flip(); sfx.flip(); renderStudyDock(); }
     }
   });
   scene.onFlip(f => {
     if (mode === 'study') renderStudyDock();
-    if (mode === 'orbit') { const fb = $('#flipBtn'); if (fb) fb.textContent = f ? 'Ön yüzü göster' : 'Kartı çevir'; }
-    updateSpeakFab();
+    updateSpeakFab(); syncCardTools();
     if (!f && getAuto() && mode !== 'quiz') speakFocused(true);
-  });
-  scene.onWheel(d => {
-    store.settings.dist = +d.toFixed(1);
-    $('#ctlDist').value = d; $('#ctlDistVal').textContent = d.toFixed(1);
-    save();
   });
   // boşluğa tıklayınca çekilen kart desteye geri döner
   scene.onEmpty(() => {
     if (mode === 'orbit' && scene.focusIndex != null) {
       scene.focus(null);
-      renderOrbitDock();
+      renderOrbitDock(); syncCardTools();
       sfx.tick();
     }
   });
@@ -790,6 +793,7 @@ async function boot() {
   bindControls();
   renderUnits();
   renderWords();
+  syncCardTools();
 
   // modlar
   $$('#modes button').forEach(b => b.onclick = () => { unlock(); setMode(b.dataset.mode); });
@@ -809,11 +813,23 @@ async function boot() {
   // çekmeceler
   $('#unitsBtn').onclick = () => { renderUnits(); $('#unitsDrawer').classList.add('open'); $('#scrim').classList.add('show'); sfx.tick(); };
   $('#wordsBtn').onclick = () => { renderWords($('#wordSearch').value); $('#wordDrawer').classList.add('open'); $('#scrim').classList.add('show'); sfx.tick(); };
+  $('#gearBtn').onclick = () => { syncControls(); $('#settingsDrawer').classList.add('open'); $('#scrim').classList.add('show'); sfx.tick(); };
   $('#scrim').onclick = closeDrawers;
   $$('.drawer-close').forEach(b => b.onclick = closeDrawers);
-  $('#scopeAll').onclick = () => { store.scope = UNITS.map((_, i) => i); save(); renderUnits(); };
-  $('#scopeClear').onclick = () => { store.scope = [store.unit]; save(); renderUnits(); };
+  $('#scopeAll').onclick = () => pickDeck(-1);
   $('#wordSearch').oninput = e => renderWords(e.target.value);
+
+  // kart düğmeleri
+  $('#cardNextBtn').onclick = () => {
+    unlock();
+    if (mode !== 'orbit') return;
+    scene.next(); sfx.focus(); renderOrbitDock(); syncCardTools();
+  };
+  $('#cardFlipBtn').onclick = () => {
+    unlock();
+    if (mode !== 'orbit' || scene.focusIndex == null) return;
+    scene.flip(); sfx.flip(); syncCardTools();
+  };
 
   // okuma
   $('#readExit').onclick = () => setMode('orbit');
@@ -856,19 +872,19 @@ async function boot() {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.code === 'Space') {
       e.preventDefault();
-      if (mode === 'orbit' && scene.focusIndex != null) { scene.flip(); sfx.flip(); }
+      if (mode === 'orbit' && scene.focusIndex != null) { scene.flip(); sfx.flip(); syncCardTools(); }
       else if (mode === 'study' && session?.active) { scene.flip(); sfx.flip(); renderStudyDock(); }
     }
     if (mode === 'orbit') {
-      if (e.key === 'ArrowRight') { scene.next(); sfx.focus(); renderOrbitDock(); }
-      if (e.key === 'ArrowLeft') { scene.prev(); sfx.focus(); renderOrbitDock(); }
+      if (e.key === 'ArrowRight') { scene.next(); sfx.focus(); renderOrbitDock(); syncCardTools(); }
+      if (e.key === 'ArrowLeft') { scene.prev(); sfx.focus(); renderOrbitDock(); syncCardTools(); }
     }
     if (mode === 'quiz' && ['1', '2', '3', '4'].includes(e.key)) answer(+e.key - 1);
     if (mode === 'read') {
       if (e.key === 'ArrowRight') { store.read.unit = (store.read.unit + 1) % 30; save(); renderRead(); sfx.focus(); }
       if (e.key === 'ArrowLeft') { store.read.unit = (store.read.unit + 29) % 30; save(); renderRead(); sfx.focus(); }
     }
-    if (e.key === 'Escape') { closeDrawers(); if (mode === 'orbit') { scene.focus(null); renderOrbitDock(); } else if (mode === 'read') setMode('orbit'); }
+    if (e.key === 'Escape') { closeDrawers(); if (mode === 'orbit') { scene.focus(null); renderOrbitDock(); syncCardTools(); } else if (mode === 'read') setMode('orbit'); }
     if (e.key.toLowerCase() === 'm') { setSound(!store.sound); }
     if (e.key.toLowerCase() === 's') { unlock(); if (mode === 'read') toggleListen(); else speakFocused(); }
   });

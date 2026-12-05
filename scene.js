@@ -19,6 +19,8 @@ const TEX_W = 512, TEX_H = 704;
 // deste: kartlar tek bir paket hâlinde üst üste durur
 const DECK_Z = -0.75;    // paketin ön yüzü (kamera +z'den bakar)
 const FOCUS_Z = 0.25;    // çekilen kart kamera tarafına biraz yaklaşır
+const VISIBLE_SLOTS = 4; // destede görünen üst kart sayısı
+const TEX_LIMIT = 28;    // bellekte tutulan kart yüzü sayısı (LRU)
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -158,6 +160,25 @@ export function makeCardTexture(entry, unitIdx, face, theme, box) {
   return tex;
 }
 
+// metinsiz, sade kart yüzü: henüz dokusu üretilmemiş kartlar için
+export function makeBlankTexture(theme) {
+  const T = THEMES[theme] || THEMES.gece;
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 352;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 100, 352);
+  g.addColorStop(0, T.cardA); g.addColorStop(1, T.cardB);
+  rr(x, 5, 5, 246, 342, 20);
+  x.fillStyle = g; x.fill();
+  x.lineWidth = 2;
+  x.strokeStyle = T.accent + '66';
+  x.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 // ── sahne: tek bir deste, basınca kart desteden çıkar ──
 export async function createScene(canvas, initialSettings) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -208,20 +229,67 @@ export async function createScene(canvas, initialSettings) {
   scene.add(deck);
   const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
   let cards = [], order = [];
-  const texCache = new Map();
+  // kart yüzleri tembel üretilir: yalnızca görünen kartların dokusu bellekte durur
+  const texCache = new Map();     // anahtar -> { tex, used }
+  const pinned = new Set();       // bu karede ekranda olan anahtarlar
+  let texClock = 0;
+  let blankTex = makeBlankTexture(S.theme);
   let onPick = () => {}, onFlip = () => {}, onEmpty = () => {};
 
-  function getTex(entry, u, face, box) {
-    const key = `${u}:${entry[0]}:${face}:${S.theme}:${box}`;
-    if (!texCache.has(key)) texCache.set(key, makeCardTexture(entry, u, face, S.theme, box));
-    return texCache.get(key);
+  function disposeFaces() {
+    texCache.forEach(e => e.tex.dispose());
+    texCache.clear();
+    pinned.clear();
+    cards.forEach(c => { c.faceKey = [null, null]; });
+  }
+
+  function faceKeyOf(c, face) {
+    return `${c.item.u}:${c.item.entry[0]}:${face}:${S.theme}:${c.item.box || 0}`;
+  }
+
+  function evictOne() {
+    const inUse = new Set();
+    for (const c of cards) {
+      if (!c.holder.visible) continue;
+      if (c.faceKey[0]) inUse.add(c.faceKey[0]);
+      if (c.faceKey[1]) inUse.add(c.faceKey[1]);
+    }
+    let victimKey = null, victim = null;
+    for (const [k, e] of texCache) {
+      if (pinned.has(k) || inUse.has(k)) continue;
+      if (!victim || e.used < victim.used) { victim = e; victimKey = k; }
+    }
+    if (!victimKey) return false;
+    for (const c of cards) {
+      if (c.faceKey[0] === victimKey) { c.front.material.map = blankTex; c.front.material.needsUpdate = true; c.faceKey[0] = null; }
+      if (c.faceKey[1] === victimKey) { c.back.material.map = blankTex; c.back.material.needsUpdate = true; c.faceKey[1] = null; }
+    }
+    victim.tex.dispose();
+    texCache.delete(victimKey);
+    return true;
+  }
+
+  function ensureFace(c, face) {
+    const key = faceKeyOf(c, face);
+    if (c.faceKey[face] === key) return;
+    let e = texCache.get(key);
+    if (!e) {
+      while (texCache.size >= TEX_LIMIT && evictOne()) { /* yer aç */ }
+      e = { tex: makeCardTexture(c.item.entry, c.item.u, face, S.theme, c.item.box || 0), used: 0 };
+      texCache.set(key, e);
+    }
+    e.used = ++texClock;
+    const mat = face === 0 ? c.front.material : c.back.material;
+    mat.map = e.tex;
+    mat.needsUpdate = true;
+    c.faceKey[face] = key;
   }
 
   // destedeki kartın hedefi (slot 0 en üstte)
   // ilk birkaç kartın kenarı ince bir yığın gibi görünür; gerisi paketin içinde kalır
   function stackTarget(c) {
-    const s = c.slot;
-    const e = Math.min(s, 3);
+    const s = Math.min(c.slot, 20);   // deste çok kalın görünmesin
+    const e = Math.min(c.slot, 3);
     return {
       x: c.j.x + e * 0.022,
       y: c.j.y - e * 0.018,
@@ -247,8 +315,8 @@ export async function createScene(canvas, initialSettings) {
       const pivot = new THREE.Group();
       holder.add(pivot);
       const box = boxFn ? boxFn(item) : 0;
-      const fm = new THREE.MeshBasicMaterial({ map: getTex(item.entry, item.u, 0, box), transparent: true });
-      const bm = new THREE.MeshBasicMaterial({ map: getTex(item.entry, item.u, 1, box), transparent: true });
+      const fm = new THREE.MeshBasicMaterial({ map: blankTex, transparent: true });
+      const bm = new THREE.MeshBasicMaterial({ map: blankTex, transparent: true });
       const front = new THREE.Mesh(cardGeo, fm); front.position.z = 0.012;
       const back = new THREE.Mesh(cardGeo, bm); back.rotation.y = Math.PI; back.position.z = -0.012;
       front.userData.index = i; back.userData.index = i;
@@ -263,24 +331,20 @@ export async function createScene(canvas, initialSettings) {
       const c = {
         holder, pivot, front, back, item, slot: i, j,
         cur: { x: 0, y: 0, z: DECK_Z, s: 1, r: 0 },
+        faceKey: [null, null],
         shake: 0
       };
       Object.assign(c.cur, stackTarget(c));
       holder.position.set(c.cur.x, c.cur.y, c.cur.z);
       holder.rotation.z = c.cur.r;
-      deck.add(holder);
+      holder.visible = i < VISIBLE_SLOTS;
+      if (holder.visible) deck.add(holder);
       cards.push(c);
     });
   }
 
-  function refreshBoxes(boxFn) {
-    cards.forEach(c => {
-      const box = boxFn(c.item);
-      c.front.material.map = getTex(c.item.entry, c.item.u, 0, box);
-      c.back.material.map = getTex(c.item.entry, c.item.u, 1, box);
-      c.front.material.needsUpdate = true;
-      c.back.material.needsUpdate = true;
-    });
+  function refreshBoxes() {
+    disposeFaces();
   }
 
   function syncSlots() { order.forEach((idx, s) => { if (cards[idx]) cards[idx].slot = s; }); }
@@ -323,7 +387,7 @@ export async function createScene(canvas, initialSettings) {
       topPx = Math.max(topPx, r.bottom + 12);
     }
     let bottomPx = h - 20, rightPx = w - 12;
-    for (const sel of ['#dock', '#controlPanel']) {
+    for (const sel of ['#dock', '#cardTools', '#controlPanel']) {
       const el = document.querySelector(sel);
       if (!el) continue;
       const r = el.getBoundingClientRect();
@@ -384,13 +448,16 @@ export async function createScene(canvas, initialSettings) {
     backUniforms.cTop.value.set(T.bg2);
     backUniforms.cBot.value.set(T.bg);
     backUniforms.cGlow.value.set(T.accent);
-    texCache.forEach(t => t.dispose()); texCache.clear();
+    // yeni temada kart yüzleri yeniden üretilir; eski dokular bırakılır
+    disposeFaces();
+    if (blankTex) blankTex.dispose();
+    blankTex = makeBlankTexture(id);
     cards.forEach(c => {
-      const box = c.item.box || 0;
-      c.front.material.map = getTex(c.item.entry, c.item.u, 0, box);
-      c.back.material.map = getTex(c.item.entry, c.item.u, 1, box);
+      c.front.material.map = blankTex;
+      c.back.material.map = blankTex;
       c.front.material.needsUpdate = true;
       c.back.material.needsUpdate = true;
+      c.faceKey = [null, null];
     });
   }
 
@@ -412,7 +479,7 @@ export async function createScene(canvas, initialSettings) {
     ptr.y = -((ev.clientY - r.top) / r.height) * 2 + 1;
     ray.setFromCamera(ptr, camera);
     const meshes = [];
-    for (const c of cards) meshes.push(c.front, c.back);
+    for (const c of cards) { if (c.holder.visible) meshes.push(c.front, c.back); }
     const hit = ray.intersectObjects(meshes, false)[0];
     return hit ? hit.object.userData.index : null;
   }
@@ -442,25 +509,57 @@ export async function createScene(canvas, initialSettings) {
 
     flipCur += ((flipped ? Math.PI : 0) - flipCur) * Math.min(1, dt * 9);
 
-    cards.forEach((c, i) => {
+    pinned.clear();
+    for (const c of cards) {
+      if (!c.holder.visible) continue;
+      if (c.faceKey[0]) pinned.add(c.faceKey[0]);
+      if (c.faceKey[1]) pinned.add(c.faceKey[1]);
+    }
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
       const isFocus = i === focusIndex;
-      const tgt = isFocus ? FOCUS_POS : stackTarget(c);
+      // hedef konum: çekilen kart odakta, diğerleri destede (nesne üretmeden)
+      let tx, ty, tz, tr;
+      if (isFocus) {
+        tx = FOCUS_POS.x; ty = FOCUS_POS.y; tz = FOCUS_POS.z; tr = FOCUS_POS.r;
+      } else {
+        const s = Math.min(c.slot, 20), e = Math.min(c.slot, 3);
+        tx = c.j.x + e * 0.022; ty = c.j.y - e * 0.018; tz = DECK_Z - s * 0.022; tr = c.j.r + e * 0.004;
+      }
+
+      // paketin üstündeki ve henüz yerine oturmamış kartlar görünür kalır
+      const settled = Math.abs(c.cur.z - tz) < 0.015 && Math.abs(c.cur.x - tx) < 0.015;
+      const visible = isFocus || c.slot < VISIBLE_SLOTS || !settled;
+      if (c.holder.visible !== visible) {
+        c.holder.visible = visible;
+        // görünmeyen kartı sahneden tamamen çıkar: 600 kartlık destede kare hızı düşmesin
+        if (visible) deck.add(c.holder); else deck.remove(c.holder);
+      }
+      if (!visible) continue;
 
       c.shake = Math.max(0, c.shake - dt * 2.2);
       const sx = c.shake > 0 ? Math.sin(elapsed * 46) * 0.09 * c.shake : 0;
 
       const k = Math.min(1, dt * 10);
-      c.cur.x += (tgt.x - c.cur.x) * k;
-      c.cur.y += (tgt.y - c.cur.y) * k;
-      c.cur.z += (tgt.z - c.cur.z) * k;
-      c.cur.r += (tgt.r - c.cur.r) * k;
-      c.cur.s += (tgt.s - c.cur.s) * k;
+      c.cur.x += (tx - c.cur.x) * k;
+      c.cur.y += (ty - c.cur.y) * k;
+      c.cur.z += (tz - c.cur.z) * k;
+      c.cur.r += (tr - c.cur.r) * k;
+      c.cur.s += (1 - c.cur.s) * k;
 
       c.holder.position.set(c.cur.x + sx, c.cur.y, c.cur.z);
       c.holder.rotation.z = c.cur.r;
       c.holder.scale.setScalar(c.cur.s);
       c.pivot.rotation.y = isFocus ? flipCur : 0;
-    });
+
+      // dokuyu yalnızca ekranda olan yüzler için üret
+      ensureFace(c, 0);
+      pinned.add(c.faceKey[0]);
+      if (c.pivot.rotation.y > 0.05 || (isFocus && flipped)) {
+        ensureFace(c, 1);
+        pinned.add(c.faceKey[1]);
+      }
+    }
 
     composer.render();
 
@@ -488,6 +587,8 @@ export async function createScene(canvas, initialSettings) {
     get focusIndex() { return focusIndex; },
     get flipped() { return flipped; },
     get count() { return cards.length; },
+    get slots() { return cards.map(c => c.slot); },
+    boxAt(slot) { return cards[slot] ? cards[slot].item.box || 0 : 0; },
     setSettings,
     resize,
     reframe: fitCamera,
@@ -511,7 +612,9 @@ export async function createScene(canvas, initialSettings) {
     dispose() {
       cancelAnimationFrame(raf);
       renderer.dispose();
-      texCache.forEach(t => t.dispose());
+      disposeFaces();
+      if (blankTex) blankTex.dispose();
+      cardGeo.dispose();
     }
   };
 }
