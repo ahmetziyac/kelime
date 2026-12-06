@@ -189,6 +189,7 @@ export async function speakWord(word, { silent = false } = {}) {
 // Odaklanan kelimenin sesini önceden indir: dokununca anında çalsın.
 export function prefetchWord(word) {
   if (!word) return;
+  if (!auto) return;                       // otomatik okuma kapalıysa üretme: dinleyince üretilir
   if (left <= 6) return;
   const ck = 'w|' + `${voice}|${word}`;
   if (cache.has(ck) || inflight.has(ck)) return;
