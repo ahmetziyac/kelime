@@ -315,7 +315,7 @@ body.ready #dock { opacity: 1; }
 .uc-p { font: 700 11px var(--font-b); color: var(--muted); width: 32px; text-align: right; }
 
 /* ── okuma: tam ekran kitap ── */
-#readView {
+#readView, #lessonView {
   position: fixed; inset: 0; z-index: 22;
   overflow-y: auto; padding: 0; border: 0; border-radius: 0;
   background: #f4efe6; color: #26221b; backdrop-filter: none;
@@ -392,6 +392,70 @@ body.ready #dock { opacity: 1; }
 }
 #wordTooltip[data-side="top"]::after { top: 100%; border-top: 7px solid #322a20; }
 #wordTooltip[data-side="bottom"]::after { bottom: 100%; border-bottom: 7px solid #322a20; }
+
+/* ── ders: çalışma kâğıdı ── */
+#lessonView #lessonTitle { font: 700 32px/1.25 Georgia, 'Times New Roman', serif; margin: 10px 0 18px; color: #26221b; }
+.lesson-status { font: 700 11px var(--font-b); color: #8a8272; letter-spacing: 0.06em; min-width: 76px; text-align: center; font-variant-numeric: tabular-nums; }
+.lesson-page { padding-top: 46px; }
+.lesson-body { font: 400 16px/1.78 Georgia, 'Iowan Old Style', 'Palatino Linotype', serif; color: #2b261d; }
+.lesson-body h2 {
+  font: 700 21px/1.35 Georgia, serif; color: #26221b;
+  margin: 40px 0 14px; padding-bottom: 7px; border-bottom: 1px solid #d9d0bd;
+}
+.lesson-body h2:first-child { margin-top: 0; }
+.lesson-body .sec-n {
+  display: inline-block; margin-right: 9px; padding: 1px 7px 2px;
+  font: 800 12px/1.5 var(--font-b); color: #f7f2e7; background: #a05c2c;
+  border-radius: 5px; vertical-align: 2px;
+}
+.lesson-body h3 { font: 700 15.5px/1.45 var(--font-b); color: #8a4f22; margin: 24px 0 8px; }
+.lesson-body h4 { font: 700 13.5px/1.5 var(--font-b); color: #4b4437; margin: 18px 0 6px; }
+.lesson-body p { margin: 0 0 10px; }
+.lesson-body ul, .lesson-body ol { margin: 0 0 13px; padding-left: 22px; }
+.lesson-body li { margin: 3px 0; }
+.lesson-body li::marker { color: #b09068; }
+.lesson-body strong { color: #3a2c1c; font-weight: 700; }
+.lesson-body li > strong:first-child { color: #7c4a22; }
+.lesson-body em { color: #4f4838; }
+.lesson-body code {
+  font: 500 13px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  background: #ebe2ce; color: #5c3a14; padding: 1px 5px; border-radius: 4px;
+}
+.lesson-body blockquote {
+  margin: 12px 0; padding: 10px 14px; background: #efe7d6;
+  border-left: 3px solid #c07a45; border-radius: 0 8px 8px 0; color: #40372a;
+}
+.lesson-body blockquote p:last-child { margin-bottom: 0; }
+.lesson-body hr { border: 0; height: 1px; background: #ddd5c4; margin: 26px 0; }
+.lesson-table { margin: 12px 0 18px; overflow-x: auto; }
+.lesson-table table { width: 100%; border-collapse: collapse; font: 500 13.5px/1.62 var(--font-b); }
+.lesson-table th, .lesson-table td { border: 1px solid #ddd5c4; padding: 6px 9px; text-align: left; vertical-align: top; }
+.lesson-table th { background: #eae1cd; color: #4b3a24; font-weight: 700; }
+.lesson-table tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.42); }
+.lesson-wait { color: #8a8272; font-style: italic; }
+.lesson-err { margin-top: 18px; padding: 14px 16px; border: 1px solid #dcc0a2; background: #f7e9d8; border-radius: 10px; }
+.lesson-err p { margin: 0 0 8px; }
+.lesson-err-hint { color: #8a8272; font-style: italic; }
+.lesson-err .book-btn { border: 1px solid #c9b491; background: #fbf4e6; }
+
+@media (max-width: 720px) {
+  #lessonView .book-run-title { display: none; }
+  .lesson-page { padding: 28px 18px 56px; }
+  .lesson-body { font-size: 15px; }
+  #lessonView #lessonTitle { font-size: 25px; }
+}
+
+@media print {
+  body { background: #fff !important; }
+  #scene, #dock, #modes, .top-right, #readView, #lessonView .book-bar,
+  #scrim, .drawer, #toast, #keyHint, #loading, #wordTooltip { display: none !important; }
+  #lessonView { position: static !important; overflow: visible !important; background: #fff !important; color: #000 !important; }
+  .lesson-page { max-width: none; padding: 0 !important; }
+  .book-chapter { margin-bottom: 20px; }
+  .lesson-body { font-size: 11.5pt; color: #000; }
+  .lesson-body h2, .lesson-body h3 { page-break-after: avoid; break-after: avoid; }
+  .lesson-table { page-break-inside: avoid; break-inside: avoid; }
+}
 
 /* ── çekmeceler ── */
 #scrim { position: fixed; inset: 0; z-index: 25; background: rgba(2,4,12,0.6); backdrop-filter: blur(3px); opacity: 0; pointer-events: none; transition: opacity 0.3s; }

@@ -91,13 +91,16 @@ function setMode(m) {
   $('#quizDock').hidden = m !== 'quiz';
   $('#statsView').hidden = m !== 'stats';
   $('#readView').hidden = m !== 'read';
-  $('#dock').hidden = m === 'stats' || m === 'read';
+  $('#lessonView').hidden = m !== 'lesson';
+  $('#dock').hidden = m === 'stats' || m === 'read' || m === 'lesson';
   document.body.dataset.mode = m;
   if (m === 'study') startSession();
   else if (m === 'quiz') startQuiz();
   else { session = null; quiz = null; rebuildRing(); }
   if (m === 'stats') renderStats();
   if (m === 'read') renderRead();
+  if (m === 'lesson') renderLesson();
+  else if (lessonJob) { lessonJob.abort.abort(); lessonJob = null; }
   scene?.reframe();          // alt panel değişince kartı yeniden kadraja al
   syncCardTools();
   sfx.tick();
@@ -486,6 +489,177 @@ function renderRead() {
   };
   $('#readView').scrollTop = 0;
 }
+
+// ── ders: okuma metninden üretilen tam çalışma kâğıdı ──
+// Ders altı parça hâlinde istenir; her parça hazır oldukça sayfa dolar.
+// Üretilen metin sunucuda önbelleklenir, aynı ünite ikinci kez anında açılır.
+const LESSON_PROD = 'https://tts.diltura.com/lesson';
+const LESSON_DEV = 'http://127.0.0.1:8787/lesson';
+const lessonApi = () => /^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? LESSON_DEV : LESSON_PROD;
+const LESSON_PARTS = 6;
+const lessonCache = new Map();     // ünite → tam markdown
+let lessonJob = null;              // süren üretim (iptal için)
+
+function mdInline(s) {
+  let t = escHtml(s);
+  t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
+  t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  t = t.replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  t = t.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+  return t;
+}
+
+// küçük markdown → HTML: başlık, tablo, liste, alıntı, ayraç, paragraf
+// aynı numaralı bölüm başlığı ikinci kez gelirse atlanır (parçalar birleşirken)
+function mdToHtml(md) {
+  const lines = String(md || '').replace(/\r/g, '').split('\n');
+  const out = [], seen = new Set();
+  const isRow = l => l.includes('|');
+  const isSep = l => /^\|?[\s:|-]+\|?$/.test(l) && l.includes('-');
+  const cells = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  let i = 0;
+  while (i < lines.length) {
+    const t = lines[i].trim();
+    if (!t) { i++; continue; }
+    let m = /^(#{2,4})\s+(.*)$/.exec(t);
+    if (m) {
+      const level = m[1].length;
+      let text = m[2], tag = '';
+      const num = /^(\d+)\.\s*/.exec(text);
+      if (level === 2 && num) {
+        if (seen.has(num[1])) { i++; continue; }
+        seen.add(num[1]);
+        tag = `<span class="sec-n">${num[1]}</span>`;   // numara rozeti: HTML, kaçışa girmeden
+        text = text.slice(num[0].length);
+      }
+      out.push(`<h${level}>${tag}${mdInline(text)}</h${level}>`);
+      i++; continue;
+    }
+    if (/^---+$/.test(t)) { out.push('<hr>'); i++; continue; }
+    if (/^>/.test(t)) {
+      const buf = [];
+      while (i < lines.length && /^>/.test(lines[i].trim())) { buf.push(lines[i].trim().replace(/^>\s?/, '')); i++; }
+      out.push(`<blockquote>${mdInline(buf.join(' '))}</blockquote>`);
+      continue;
+    }
+    if (isRow(t) && i + 1 < lines.length && isSep(lines[i + 1].trim())) {
+      const head = cells(t);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && isRow(lines[i].trim()) && lines[i].trim()) { rows.push(cells(lines[i].trim())); i++; }
+      out.push('<div class="lesson-table"><table><thead><tr>' + head.map(h => `<th>${mdInline(h)}</th>`).join('') +
+        '</tr></thead><tbody>' + rows.map(r => '<tr>' + r.map(c => `<td>${mdInline(c)}</td>`).join('') + '</tr>').join('') +
+        '</tbody></table></div>');
+      continue;
+    }
+    if (/^[-*]\s+/.test(t)) {
+      const items = [];
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) { items.push(lines[i].trim().replace(/^[-*]\s+/, '')); i++; }
+      out.push('<ul>' + items.map(x => `<li>${mdInline(x)}</li>`).join('') + '</ul>');
+      continue;
+    }
+    if (/^\d+[.)]\s+/.test(t)) {
+      const items = [];
+      while (i < lines.length && /^\d+[.)]\s+/.test(lines[i].trim())) { items.push(lines[i].trim().replace(/^\d+[.)]\s+/, '')); i++; }
+      out.push('<ol>' + items.map(x => `<li>${mdInline(x)}</li>`).join('') + '</ol>');
+      continue;
+    }
+    const buf = [lines[i].trim()];
+    i++;
+    while (i < lines.length) {
+      const s = lines[i].trim();
+      if (!s || /^(#{2,4}\s|[-*]\s|\d+[.)]\s|>)/.test(s)) break;
+      if (s.includes('|') && i + 1 < lines.length && isSep(lines[i + 1].trim())) break;
+      buf.push(s); i++;
+    }
+    out.push(`<p>${mdInline(buf.join(' '))}</p>`);
+  }
+  return out.join('\n');
+}
+
+async function lessonPart(unit, part, force, job, onProgress) {
+  const R = READINGS[unit];
+  const res = await fetch(lessonApi(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ unit, title: R.title, paras: R.paras, part, force: !!force }),
+    signal: job.abort.signal
+  });
+  if (!res.ok) {
+    let msg = 'Ders üretilemedi';
+    try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (e) { /* gövde JSON değil */ }
+    throw new Error(msg);
+  }
+  if (!res.body) return res.text();
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let out = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    out += dec.decode(value, { stream: true });
+    if (lessonJob !== job) { try { reader.cancel(); } catch (e) { /* zaten kapandı */ } break; }
+    if (onProgress) onProgress(out);
+  }
+  return out + dec.decode();
+}
+
+async function renderLesson({ force = false } = {}) {
+  const u = store.read.unit;
+  const R = READINGS[u];
+  const body = $('#lessonBody'), status = $('#lessonStatus'), meta = $('#lessonMeta');
+  $('#lessonUnitNo').textContent = `Ünite ${u + 1} / 30`;
+  $('#lessonTitle').textContent = R.title;
+  $('#lessonRunTitle').textContent = R.title;
+
+  if (lessonJob) { lessonJob.abort.abort(); lessonJob = null; }
+  const job = { abort: new AbortController() };
+  lessonJob = job;
+  $('#lessonView').scrollTop = 0;
+
+  if (!force && lessonCache.has(u)) {
+    const md = lessonCache.get(u);
+    body.innerHTML = mdToHtml(md);
+    meta.textContent = `12 bölümlük ders · ${md.length.toLocaleString('tr-TR')} karakter`;
+    status.textContent = 'Hazır';
+    lessonJob = null;
+    return;
+  }
+
+  body.innerHTML = '<p class="lesson-wait">Ders hazırlanıyor… Metin okunuyor, ilk bölüm birkaç saniye içinde görünür.</p>';
+  meta.textContent = 'Okuma metninden üretiliyor';
+  status.textContent = `0/${LESSON_PARTS}`;
+
+  let md = '', lastPaint = 0;
+  try {
+    for (let part = 1; part <= LESSON_PARTS; part++) {
+      status.textContent = `${part}/${LESSON_PARTS} · yazılıyor…`;
+      let partial = '';
+      const chunk = await lessonPart(u, part, force, job, t => {
+        partial = t;
+        const now = Date.now();
+        if (now - lastPaint < 700) return;
+        lastPaint = now;
+        body.innerHTML = mdToHtml(md + (partial ? '\n\n' + partial : ''));
+      });
+      if (lessonJob !== job) return;
+      md = md ? md + '\n\n' + chunk.trim() : chunk.trim();
+      body.innerHTML = mdToHtml(md);
+    }
+    lessonCache.set(u, md);
+    meta.textContent = `12 bölümlük ders · ${md.length.toLocaleString('tr-TR')} karakter`;
+    status.textContent = 'Hazır';
+    lessonJob = null;
+  } catch (e) {
+    if (e.name === 'AbortError' || lessonJob !== job) return;
+    status.textContent = 'Hata';
+    const done = md ? '<p class="lesson-err-hint">Hazır olan bölümler yukarıda; kalan bölümler için yeniden dene.</p>' : '';
+    body.innerHTML = `<div class="lesson-err"><p><b>Ders üretilemedi:</b> ${escHtml(e.message || 'bilinmeyen hata')}</p>${done}<button id="lessonRetry" class="book-btn">Yeniden dene</button></div>`;
+    const btn = $('#lessonRetry');
+    if (btn) btn.onclick = () => renderLesson({ force });
+    lessonJob = null;
+  }
+}
+
 const PH = (pi, si) => String.fromCharCode(1) + pi + ':' + si + String.fromCharCode(1);
 // metni cümlelere böler: [baş, bitiş) karakter aralıkları (sondaki boşluk hariç)
 // TTS'e giden metin değişmez; aralıklar sesin zamanlamasını cümleye eşlemek için kullanılır.
@@ -956,6 +1130,19 @@ async function boot() {
     if (!e.target.closest('.rw, #wordTooltip')) hideWordTooltip();
   }, true);
 
+  // ders
+  $('#lessonExit').onclick = () => setMode('orbit');
+  const lessonStep = d => { store.read.unit = (store.read.unit + d + 30) % 30; save(); renderLesson(); sfx.focus(); };
+  $('#lessonPrev').onclick = () => lessonStep(-1);
+  $('#lessonNext').onclick = () => lessonStep(1);
+  $('#lessonPrint').onclick = () => { sfx.tick(); print(); };
+  $('#lessonRegen').onclick = () => {
+    if (!confirm('Ders yeniden üretilsin mi? Birkaç dakika sürebilir ve günlük kotadan düşer.')) return;
+    lessonCache.delete(store.read.unit);
+    renderLesson({ force: true });
+    sfx.tick();
+  };
+
   // ses
   $('#soundBtn').onclick = () => { unlock(); setSound(!store.sound); if (store.sound) sfx.tick(); };
   document.addEventListener('pointerdown', () => unlock(), { once: true });
@@ -982,7 +1169,11 @@ async function boot() {
       if (e.key === 'ArrowRight') { store.read.unit = (store.read.unit + 1) % 30; save(); renderRead(); sfx.focus(); }
       if (e.key === 'ArrowLeft') { store.read.unit = (store.read.unit + 29) % 30; save(); renderRead(); sfx.focus(); }
     }
-    if (e.key === 'Escape') { closeDrawers(); if (mode === 'orbit') { scene.focus(null); renderOrbitDock(); syncCardTools(); } else if (mode === 'read') setMode('orbit'); }
+    if (mode === 'lesson') {
+      if (e.key === 'ArrowRight') { store.read.unit = (store.read.unit + 1) % 30; save(); renderLesson(); sfx.focus(); }
+      if (e.key === 'ArrowLeft') { store.read.unit = (store.read.unit + 29) % 30; save(); renderLesson(); sfx.focus(); }
+    }
+    if (e.key === 'Escape') { closeDrawers(); if (mode === 'orbit') { scene.focus(null); renderOrbitDock(); syncCardTools(); } else if (mode === 'read' || mode === 'lesson') setMode('orbit'); }
     if (e.key.toLowerCase() === 'm') { setSound(!store.sound); }
     if (e.key.toLowerCase() === 's') { unlock(); if (mode === 'read') toggleListen(); else speakFocused(); }
   });
