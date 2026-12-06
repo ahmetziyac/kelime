@@ -12,10 +12,16 @@ yalnızca burada, Cloudflare secret'ında durur; tarayıcıya hiç gönderilmez.
   `{ pos, tr }` olarak döner. Metin modeli `gemini-3.5-flash-lite`; sonuç KV'de `def:<kelime>`
   anahtarında 180 gün saklanır, aynı kelime tekrar sorulmaz.
 - `GET /health` — anahtar tanımlı mı, günlük kota ne kadar.
+- `POST /lesson` — `{ unit, title, paras, part, force? }` alır, o ünitenin okuma metninden
+  12 bölümlük Türkçe ders ünitesini Markdown olarak akıtır (SSE → düz metin). Ders altı parçada
+  istenir; her parça bitince KV'ye yazılır (`lesson:v4:<ünite>:<metin özeti>:p<parça>`, 180 gün),
+  önbellekte olan parça kotadan düşmez. Model `gemini-3.8-flash`, düşünme kapalı; yedek
+  `gemini-3.5-flash`. `force: true` önbelleği atlar ("Yenile" düğmesi). `GET /lesson` → `{ ok, parts, ver }`.
 
 Koruma: yalnızca izinli kaynaklar (`https://kelime.diltura.com` + yerel geliştirme),
 900 karakter metin sınırı, ses adı listesi, IP başına günde 80 üretim, site geneli 1500.
 Sözlük için IP başına günde 600, site geneli 6000 sorgu; önbellekte olan kelime kotadan düşmez.
+Ders için IP başına günde 60 parça, site geneli 400 parça (bir ders 6 parça).
 Ziyaretçi tarayıcısı da `localStorage` içinde (`ky.def.v1`) kendi önbelleğini tutar.
 
 ## Kurulum
