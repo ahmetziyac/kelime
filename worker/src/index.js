@@ -400,6 +400,13 @@ function shortHash(s) {
   return (h >>> 0).toString(36);
 }
 
+// Ses önbelleği anahtarı: kelimede metnin kendisi, uzun metinde özet + uzunluk.
+// Uzun metinlerde anahtar kısa tutulur, böylece KV anahtar sınırı aşılmaz.
+function ttsCacheKey(input) {
+  if (!input.passage) return `tts:w:${input.voice}:${input.text.toLowerCase()}`;
+  return `tts:p:${input.voice}:${shortHash(input.text)}-${input.text.length}`;
+}
+
 // Toplu ısıtma izni: GEMINI_KEY'den türetilen özet. Anahtar hiçbir yere yazılmaz,
 // yalnızca "bu isteği ben başlattım" demek için kullanılır.
 async function warmToken(env) {
@@ -652,9 +659,9 @@ export default {
     const day = dayKey();
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
 
-    // kelime sesleri KV'de tutulur: aynı kelime üretilmez (hız + maliyet).
+    // Cümle/paragraf sesleri de saklanır: aynı metin bir kez üretilir.
     // Önbellek isabeti kotadan düşmez; bu yüzden kotadan önce bakılır.
-    const cacheKey = input.passage ? null : `tts:${input.voice}:${input.text.toLowerCase()}`;
+    const cacheKey = ttsCacheKey(input);
     try {
       if (cacheKey && env.RATE) {
         const hit = await env.RATE.get(cacheKey, 'json');

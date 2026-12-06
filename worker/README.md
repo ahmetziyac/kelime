@@ -27,7 +27,25 @@ Sözlük için IP başına günde 600, site geneli 6000 sorgu; önbellekte olan 
 Ders için IP başına günde 60 parça, site geneli 400 parça (bir ders 6 parça).
 Ziyaretçi tarayıcısı da `localStorage` içinde (`ky.def.v1`) kendi önbelleğini tutar.
 
+## Maliyet
+
+Her uç, aynı girdi için ikinci kez Google'a gitmez. Önbellekler KV'de 180 gün durur:
+
+| Uç | Anahtar | Not |
+| --- | --- | --- |
+| `/tts` kelime | `tts:w:<ses>:<kelime>` | aynı kelime bir kez üretilir |
+| `/tts` cümle/paragraf | `tts:p:<ses>:<özet>-<uzunluk>` | metin bir kez üretilir |
+| `/define` | `def:<kelime>` | 600 kelimelik liste için toplam 600 çağrı |
+| `/lesson` | `lesson:v4:<ünite>:<özet>:p<parça>` | 30 ünite × 6 parça = 180 çağrı, sonra hep önbellek |
+
+Kural: **`LESSON_VER` değerini artırmak tüm dersleri geçersiz kılar** ve 180 parçanın
+yeniden üretilmesi demektir — pahalıdır. Prompt metnini değiştirmek bunu gerektirmez;
+yalnızca çıktı biçimi kökten değişince artır.
+
+`force: true` (ders) önbelleği atlar; istemcide düğmesi yoktur, yalnızca elle çağrıda kullanılır.
+
 ## Kurulum
+
 
 ```powershell
 cd worker

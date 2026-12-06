@@ -2,7 +2,7 @@ import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
 import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=15';
 import { unlock, setEnabled, sfx } from './audio.js?v=12';
-import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES, prefetchWord, prefetchPassage } from './speech.js?v=15';
+import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES, prefetchWord, prefetchPassage } from './speech.js?v=16';
 import { fetchMeaning, cachedMeaning } from './define.js?v=1';
 
 const $ = s => document.querySelector(s);

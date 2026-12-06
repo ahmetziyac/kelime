@@ -36,9 +36,9 @@ export const onTts = fn => { listener = fn; };
 
 const cache = new Map();         // 'w|voice|word' → {kind, data, rate}
 const inflight = new Map();      // aynı metin için eşzamanlı istekleri birleştir
-const CACHE_MAX = 40;
-const passageCache = new Map();  // metin için ayrı, küçük önbellek (WAV'lar büyük)
-const PASSAGE_CACHE_MAX = 6;
+const CACHE_MAX = 150;           // kelime sesleri küçük: geniş tut
+const passageCache = new Map();  // metin için ayrı önbellek (WAV'lar büyük)
+const PASSAGE_CACHE_MAX = 12;    // ~3 paragraf × 4 ünite: mobilde belleği şişirmeden tekrar dinlemeyi önler
 
 // aracı ayakta mı — uygulama açılışında bir kez sorulur
 export const ttsReady = (async () => {
