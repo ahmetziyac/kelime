@@ -16,7 +16,10 @@ yalnızca burada, Cloudflare secret'ında durur; tarayıcıya hiç gönderilmez.
   12 bölümlük Türkçe ders ünitesini Markdown olarak akıtır (SSE → düz metin). Ders altı parçada
   istenir; her parça bitince KV'ye yazılır (`lesson:v4:<ünite>:<metin özeti>:p<parça>`, 180 gün),
   önbellekte olan parça kotadan düşmez. Model `gemini-3.8-flash`, düşünme kapalı; yedek
-  `gemini-3.5-flash`. `force: true` önbelleği atlar ("Yenile" düğmesi). `GET /lesson` → `{ ok, parts, ver }`.
+  `gemini-3.5-flash`. `force: true` önbelleği atlar.
+  Toplu hazırlık: istek `x-warm: <sha256("lesson-warm:" + GEMINI_KEY)>` başlığını taşırsa
+  kaynak kontrolü ve günlük kota atlanır; 30 ünitenin dersini önceden üretmek için kullanılır.
+  Anahtarın kendisi gönderilmez, yalnızca özeti hesaplanır. `GET /lesson` → `{ ok, parts, ver }`.
 
 Koruma: yalnızca izinli kaynaklar (`https://kelime.diltura.com` + yerel geliştirme),
 900 karakter metin sınırı, ses adı listesi, IP başına günde 80 üretim, site geneli 1500.
