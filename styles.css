@@ -436,12 +436,6 @@ body.ready #dock { opacity: 1; }
 #lessonView .book-run { color: #9aa4cf; }
 #lessonView .book-run-title { color: #d7dcff; }
 .lesson-status { color: #9aa4cf; }
-#lessonPrint {
-  background: linear-gradient(135deg, #7c5cff, #22d3ee); color: #0a0d1c; font-weight: 800;
-  box-shadow: 0 8px 20px -10px rgba(34, 211, 238, 0.9);
-}
-#lessonPrint:hover { color: #05070f; filter: brightness(1.08); }
-#lessonRegen { border: 1px solid rgba(255, 255, 255, 0.14); }
 
 /* başlık bloğu */
 .lesson-page { position: relative; z-index: 1; max-width: 880px; padding: 26px 24px 72px; }

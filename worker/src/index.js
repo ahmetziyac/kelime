@@ -400,6 +400,15 @@ function shortHash(s) {
   return (h >>> 0).toString(36);
 }
 
+// Toplu ısıtma izni: GEMINI_KEY'den türetilen özet. Anahtar hiçbir yere yazılmaz,
+// yalnızca "bu isteği ben başlattım" demek için kullanılır.
+async function warmToken(env) {
+  if (!env.GEMINI_KEY) return '';
+  const data = new TextEncoder().encode('lesson-warm:' + env.GEMINI_KEY);
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 function parseLesson(raw) {
   let j;
   try { j = JSON.parse(raw); } catch (e) { throw new TtsError('Gövde JSON değil', 'input', 400); }
@@ -537,7 +546,9 @@ export default {
 
     if (url.pathname === '/lesson') {
       if (request.method !== 'POST') return json({ error: 'Yalnızca POST', code: 'method' }, 405, cors);
-      if (!isAllowedOrigin(origin)) return json({ error: 'Bu kaynaktan izin yok', code: 'origin' }, 403, cors);
+      // sunucu tarafı toplu ısıtma: kaynak kontrolü ve kota uygulanmaz
+      const warm = !!env.GEMINI_KEY && request.headers.get('x-warm') === await warmToken(env);
+      if (!warm && !isAllowedOrigin(origin)) return json({ error: 'Bu kaynaktan izin yok', code: 'origin' }, 403, cors);
       if (!env.GEMINI_KEY) return json({ error: 'Sunucuda anahtar tanımlı değil', code: 'nokey' }, 503, cors);
 
       let input;
@@ -562,16 +573,18 @@ export default {
 
       const day = dayKey();
       const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-      let usedAll = 0, usedIp = 0;
-      try {
-        usedAll = await readCount(env, `allL:${day}`);
-        usedIp = await readCount(env, `ipL:${ip}:${day}`);
-      } catch (e) { /* kotasız devam */ }
-      if (usedAll >= GLOBAL_LESSON) {
-        return json({ error: 'Bugünkü ders kotası doldu — yarın yenilenir', code: 'limit' }, 429, cors);
-      }
-      if (usedIp >= IP_LESSON) {
-        return json({ error: 'Günlük ders sınırına ulaştın — yarın yenilenir', code: 'limit' }, 429, cors);
+      if (!warm) {
+        let usedAll = 0, usedIp = 0;
+        try {
+          usedAll = await readCount(env, `allL:${day}`);
+          usedIp = await readCount(env, `ipL:${ip}:${day}`);
+        } catch (e) { /* kotasız devam */ }
+        if (usedAll >= GLOBAL_LESSON) {
+          return json({ error: 'Bugünkü ders kotası doldu — yarın yenilenir', code: 'limit' }, 429, cors);
+        }
+        if (usedIp >= IP_LESSON) {
+          return json({ error: 'Günlük ders sınırına ulaştın — yarın yenilenir', code: 'limit' }, 429, cors);
+        }
       }
 
       const prompt = buildLessonPrompt(input.title, input.paras, input.part);
@@ -606,8 +619,10 @@ export default {
         return json({ error: lastErr?.message || 'Ders üretilemedi', code: lastErr?.code || 'upstream' }, lastErr?.status || 502, cors);
       }
 
-      bump(env, `ipL:${ip}:${day}`).catch(() => {});
-      bump(env, `allL:${day}`).catch(() => {});
+      if (!warm) {
+        bump(env, `ipL:${ip}:${day}`).catch(() => {});
+        bump(env, `allL:${day}`).catch(() => {});
+      }
       return lessonStream(upstream, cacheKey, env, cors);
     }
 

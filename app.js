@@ -1201,13 +1201,6 @@ async function boot() {
   const lessonStep = d => { store.read.unit = (store.read.unit + d + 30) % 30; save(); renderLesson(); sfx.focus(); };
   $('#lessonPrev').onclick = () => lessonStep(-1);
   $('#lessonNext').onclick = () => lessonStep(1);
-  $('#lessonPrint').onclick = () => { sfx.tick(); print(); };
-  $('#lessonRegen').onclick = () => {
-    if (!confirm('Ders yeniden üretilsin mi? Birkaç dakika sürebilir ve günlük kotadan düşer.')) return;
-    lessonCache.delete(store.read.unit);
-    renderLesson({ force: true });
-    sfx.tick();
-  };
 
   // ses
   $('#soundBtn').onclick = () => { unlock(); setSound(!store.sound); if (store.sound) sfx.tick(); };
