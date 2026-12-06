@@ -499,6 +499,47 @@ const lessonApi = () => /^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? L
 const LESSON_PARTS = 6;
 const lessonCache = new Map();     // ünite → tam markdown
 let lessonJob = null;              // süren üretim (iptal için)
+let lessonAnimated = '';           // en son animasyonla giren bölüm
+
+// dersi çizer; yeni gelen bölüm aşağıdan yukarı süzülür
+function lessonPaint(mdText, animate) {
+  const body = $('#lessonBody');
+  body.innerHTML = mdToHtml(mdText);
+  const last = body.lastElementChild;
+  if (animate && last && last.classList.contains('ls-sec') && last.dataset.n !== lessonAnimated) {
+    lessonAnimated = last.dataset.n || '';
+    last.classList.add('new');
+    setTimeout(() => last.classList.remove('new'), 700);
+  }
+  lessonNav();
+}
+
+// kayan bölüm şeridi: hazır bölümlere atlar
+function lessonNav() {
+  const nav = $('#lessonNav');
+  const secs = [...$('#lessonBody').querySelectorAll('.ls-sec')];
+  const nums = secs.map(s => s.dataset.n).filter(Boolean);
+  if (nums.length < 2) { nav.hidden = true; return; }
+  if (nav.dataset.count === String(nums.length)) return;
+  nav.dataset.count = String(nums.length);
+  nav.innerHTML = nums.map(n => `<a href="#" data-n="${n}" aria-label="${n}. bölüm">${n}</a>`).join('');
+  nav.hidden = false;
+  nav.querySelectorAll('a').forEach(a => {
+    a.onclick = e => {
+      e.preventDefault();
+      const t = document.querySelector(`.ls-sec[data-n="${a.dataset.n}"]`);
+      if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      sfx.tick();
+    };
+  });
+}
+
+function lessonProgress(pct) {
+  const box = $('#lessonProg');
+  if (!box) return;
+  box.hidden = false;
+  box.firstElementChild.style.width = pct + '%';
+}
 
 function mdInline(s) {
   let t = escHtml(s);
@@ -509,11 +550,14 @@ function mdInline(s) {
   return t;
 }
 
-// küçük markdown → HTML: başlık, tablo, liste, alıntı, ayraç, paragraf
+// küçük markdown → HTML: her bölüm renkli bir karta dönüşür (başlık, tablo, liste, alıntı)
 // aynı numaralı bölüm başlığı ikinci kez gelirse atlanır (parçalar birleşirken)
+// son kart kapatılmaz: sonraki parçanın devamı aynı kartın içine düşer
 function mdToHtml(md) {
   const lines = String(md || '').replace(/\r/g, '').split('\n');
   const out = [], seen = new Set();
+  let openSec = false, openSub = false;
+  const closeSub = () => { if (openSub) { out.push('</div>'); openSub = false; } };
   const isRow = l => l.includes('|');
   const isSep = l => /^\|?[\s:|-]+\|?$/.test(l) && l.includes('-');
   const cells = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
@@ -524,15 +568,25 @@ function mdToHtml(md) {
     let m = /^(#{2,4})\s+(.*)$/.exec(t);
     if (m) {
       const level = m[1].length;
-      let text = m[2], tag = '';
-      const num = /^(\d+)\.\s*/.exec(text);
-      if (level === 2 && num) {
-        if (seen.has(num[1])) { i++; continue; }
-        seen.add(num[1]);
-        tag = `<span class="sec-n">${num[1]}</span>`;   // numara rozeti: HTML, kaçışa girmeden
-        text = text.slice(num[0].length);
+      let text = m[2];
+      if (level === 2) {
+        const num = /^(\d+)\.\s*/.exec(text);
+        if (num) {
+          if (seen.has(num[1])) { i++; continue; }
+          seen.add(num[1]);
+          text = text.slice(num[0].length);
+        }
+        closeSub();
+        if (openSec) out.push('</section>');
+        out.push(`<section class="ls-sec"${num ? ` data-n="${num[1]}"` : ''}>`);
+        openSec = true;
+        out.push(`<h2>${num ? `<span class="sec-n">${num[1]}</span>` : ''}${mdInline(text)}</h2>`);
+      } else {
+        closeSub();
+        const key = level === 3 && /^cevap anahtar/i.test(text);
+        if (level === 3 && /^paragraf\s+\d+/i.test(text)) { out.push('<div class="ls-sub">'); openSub = true; }
+        out.push(`<h${level}${key ? ' class="key"' : ''}>${mdInline(text)}</h${level}>`);
       }
-      out.push(`<h${level}>${tag}${mdInline(text)}</h${level}>`);
       i++; continue;
     }
     if (/^---+$/.test(t)) { out.push('<hr>'); i++; continue; }
@@ -559,9 +613,10 @@ function mdToHtml(md) {
       continue;
     }
     if (/^\d+[.)]\s+/.test(t)) {
+      const startNo = parseInt(t, 10) || 1;          // liste bölünse de numara kaldığı yerden sürsün
       const items = [];
       while (i < lines.length && /^\d+[.)]\s+/.test(lines[i].trim())) { items.push(lines[i].trim().replace(/^\d+[.)]\s+/, '')); i++; }
-      out.push('<ol>' + items.map(x => `<li>${mdInline(x)}</li>`).join('') + '</ol>');
+      out.push(`<ol${startNo > 1 ? ` start="${startNo}"` : ''}>` + items.map(x => `<li>${mdInline(x)}</li>`).join('') + '</ol>');
       continue;
     }
     const buf = [lines[i].trim()];
@@ -614,44 +669,55 @@ async function renderLesson({ force = false } = {}) {
   if (lessonJob) { lessonJob.abort.abort(); lessonJob = null; }
   const job = { abort: new AbortController() };
   lessonJob = job;
+  lessonAnimated = '';
   $('#lessonView').scrollTop = 0;
+  $('#lessonView').classList.remove('busy');
 
   if (!force && lessonCache.has(u)) {
     const md = lessonCache.get(u);
-    body.innerHTML = mdToHtml(md);
+    lessonPaint(md, false);
     meta.textContent = `12 bölümlük ders · ${md.length.toLocaleString('tr-TR')} karakter`;
     status.textContent = 'Hazır';
+    $('#lessonProg').hidden = true;
     lessonJob = null;
     return;
   }
 
-  body.innerHTML = '<p class="lesson-wait">Ders hazırlanıyor… Metin okunuyor, ilk bölüm birkaç saniye içinde görünür.</p>';
+  body.innerHTML = '<p class="lesson-wait"><span class="lw-dot"></span><span class="lw-dot"></span><span class="lw-dot"></span> Ders hazırlanıyor… İlk bölüm birkaç saniye içinde görünür.</p>';
   meta.textContent = 'Okuma metninden üretiliyor';
   status.textContent = `0/${LESSON_PARTS}`;
+  $('#lessonView').classList.add('busy');
+  lessonProgress(2);
 
   let md = '', lastPaint = 0;
   try {
     for (let part = 1; part <= LESSON_PARTS; part++) {
       status.textContent = `${part}/${LESSON_PARTS} · yazılıyor…`;
+      lessonProgress(Math.round(((part - 1) / LESSON_PARTS) * 100) + 2);
       let partial = '';
       const chunk = await lessonPart(u, part, force, job, t => {
         partial = t;
         const now = Date.now();
         if (now - lastPaint < 700) return;
         lastPaint = now;
-        body.innerHTML = mdToHtml(md + (partial ? '\n\n' + partial : ''));
+        lessonPaint(md + (partial ? '\n\n' + partial : ''), false);
       });
       if (lessonJob !== job) return;
       md = md ? md + '\n\n' + chunk.trim() : chunk.trim();
-      body.innerHTML = mdToHtml(md);
+      lessonPaint(md, true);
+      lessonProgress(Math.round((part / LESSON_PARTS) * 100));
     }
     lessonCache.set(u, md);
     meta.textContent = `12 bölümlük ders · ${md.length.toLocaleString('tr-TR')} karakter`;
     status.textContent = 'Hazır';
+    $('#lessonView').classList.remove('busy');
+    setTimeout(() => { if (lessonJob === null) $('#lessonProg').hidden = true; }, 600);
     lessonJob = null;
   } catch (e) {
     if (e.name === 'AbortError' || lessonJob !== job) return;
     status.textContent = 'Hata';
+    $('#lessonView').classList.remove('busy');
+    $('#lessonProg').hidden = true;
     const done = md ? '<p class="lesson-err-hint">Hazır olan bölümler yukarıda; kalan bölümler için yeniden dene.</p>' : '';
     body.innerHTML = `<div class="lesson-err"><p><b>Ders üretilemedi:</b> ${escHtml(e.message || 'bilinmeyen hata')}</p>${done}<button id="lessonRetry" class="book-btn">Yeniden dene</button></div>`;
     const btn = $('#lessonRetry');
