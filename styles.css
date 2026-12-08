@@ -1506,3 +1506,37 @@ body.intro-on #keyHint, body.intro-on #statsView { visibility: hidden; }
 ::-webkit-scrollbar-track { background: #e8e4d6; }
 ::-webkit-scrollbar-thumb { background: #0b0b0b; border-radius: 0; }
 @media (max-width: 620px) { ::-webkit-scrollbar { width: 4px; } }
+
+/* 3B sahne kurulamadığında gösterilen panel */
+.no-scene-panel {
+  position: fixed; inset: 0; z-index: 4;
+  display: grid; align-content: center; justify-items: center; gap: 14px;
+  padding: 28px; text-align: center;
+  background:
+    repeating-linear-gradient(45deg, #0b0b0b 0 18px, #131313 18px 36px);
+}
+.no-scene-panel .nsp-k {
+  margin: 0; background: var(--accent, #ffd400); color: #0b0b0b;
+  border: 3px solid #0b0b0b; box-shadow: 5px 5px 0 #0b0b0b;
+  padding: 5px 11px; font: 800 11px/1 var(--font-b, sans-serif);
+  letter-spacing: 0.24em; text-transform: uppercase;
+}
+.no-scene-panel h2 {
+  margin: 0; color: #fffdf5; font: 800 clamp(22px, 3.4vw, 40px)/1.08 var(--font-b, sans-serif);
+  letter-spacing: -0.02em; max-width: 18ch;
+}
+.no-scene-panel p {
+  margin: 0; max-width: 46ch; color: #cfcabc;
+  font: 500 14px/1.6 var(--font-b, sans-serif);
+}
+.nsp-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 6px; }
+.nsp-actions button {
+  background: #fffdf5; color: #0b0b0b; border: 3px solid #0b0b0b;
+  box-shadow: 5px 5px 0 #ffd400; padding: 10px 16px; cursor: pointer;
+  font: 800 12px/1 var(--font-b, sans-serif); letter-spacing: 0.14em; text-transform: uppercase;
+}
+.nsp-actions button:hover { transform: translate(2px, 2px); box-shadow: 3px 3px 0 #ffd400; }
+
+body.no-scene #scene { display: none; }
+
+body:not([data-mode="orbit"]) .no-scene-panel { display: none; }

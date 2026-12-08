@@ -1114,6 +1114,27 @@ function sceneStub() {
   });
 }
 
+// 3B sahne yoksa: boş siyah alan yerine yönlendiren brutalist panel
+function showNoScenePanel() {
+  const panel = document.createElement('div');
+  panel.className = 'no-scene-panel';
+  panel.innerHTML = `
+    <p class="nsp-k">3B görünüm kapalı</p>
+    <h2>Bu cihazda yörünge çizilemiyor</h2>
+    <p>WebGL başlatılamadı. Kartlar yerine okuma ve ders görünümlerini kullanabilirsin; ilerlemen yine kaydedilir.</p>
+    <div class="nsp-actions">
+      <button type="button" data-go="read">Okumaya geç</button>
+      <button type="button" data-go="lesson">Derslere geç</button>
+    </div>`;
+  panel.querySelectorAll('[data-go]').forEach(b => {
+    b.onclick = () => {
+      const t = document.querySelector(`#modes button[data-mode="${b.dataset.go}"]`);
+      if (t) t.click();
+    };
+  });
+  document.body.appendChild(panel);
+}
+
 // ── giriş animasyonu ──
 // Sahne ayrı bir belgede (intro.html) çalışır; buradaki katman yalnızca çerçeveyi ve
 // "GİR / Atla" düğmelerini taşır. Aynı oturumda yenilemede tekrar gösterilmez.
@@ -1203,6 +1224,7 @@ async function boot() {
     scene = sceneStub();
     document.body.classList.add('no-scene');
     console.warn('3B sahne kurulamadı:', e && e.message);
+    showNoScenePanel();
   }
   if (scene) scene.onPick(i => {
     unlock();
