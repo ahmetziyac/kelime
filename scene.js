@@ -5,13 +5,14 @@ import { UnrealBloomPass } from './vendor/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from './vendor/jsm/postprocessing/OutputPass.js';
 
 export const THEMES = {
+  brutal:  { name: 'Brutal',          bg: '#0b0b0b', bg2: '#1c1c1c', accent: '#ffd400', accent2: '#ff90e8', accent3: '#4da3ff', cardA: '#161616', cardB: '#0b0b0b' },
   gece:    { name: 'Gece Yörüngesi', bg: '#060a18', bg2: '#14204a', accent: '#45d8ff', accent2: '#ffb648', accent3: '#ff5c9e', cardA: '#101a38', cardB: '#0a0f24' },
   safak:   { name: 'Şafak',          bg: '#120616', bg2: '#34123c', accent: '#ff5c9e', accent2: '#ffc46b', accent3: '#8f7bff', cardA: '#2a1030', cardB: '#170a1e' },
   orman:   { name: 'Orman',          bg: '#04120c', bg2: '#0e3524', accent: '#5ce08a', accent2: '#ffd166', accent3: '#45d8ff', cardA: '#0c2b1c', cardB: '#071a11' },
   gunbatimi:{ name: 'Gün Batımı',    bg: '#160806', bg2: '#3d180e', accent: '#ff8a4d', accent2: '#ffd166', accent3: '#ff5c9e', cardA: '#33140c', cardB: '#1d0c07' }
 };
-export const SEM = { ok: '#46e0a3', bad: '#ff6257', info: '#6ea8ff', ink: '#eef2ff', muted: '#9aa7c7' };
-export const BOX_COLORS = ['#ff6257', '#ff8a4d', '#ffd166', '#5ce08a', '#45d8ff'];
+export const SEM = { ok: '#00e28a', bad: '#ff3b30', info: '#4da3ff', ink: '#0b0b0b', muted: '#6b6b6b' };
+export const BOX_COLORS = ['#ff3b30', '#ff8a00', '#ffd400', '#00e28a', '#4da3ff'];
 
 const CARD_W = 2.3, CARD_H = 3.16;
 const TEX_W = 512, TEX_H = 704;

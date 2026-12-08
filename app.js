@@ -14,7 +14,7 @@ const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.get
 const uid = (u, i) => `${u}:${i}`;
 const shuffle = a => { const r = [...a]; for (let i = r.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [r[i], r[j]] = [r[j], r[i]]; } return r; };
 
-const DEFAULT_SETTINGS = { autoRotate: true, speed: 0.8, particles: 900, bloom: 0.55, radius: 6.6, dist: 13.5, fog: 0.016, theme: 'gece', quality: 'high', grid: true };
+const DEFAULT_SETTINGS = { autoRotate: true, speed: 0.8, particles: 900, bloom: 0.55, radius: 6.6, dist: 13.5, fog: 0.016, theme: 'brutal', quality: 'high', grid: true };
 
 let store = load();
 if (!(store.unit === -1 || (Number.isInteger(store.unit) && store.unit >= 0 && store.unit < UNITS.length))) store.unit = 0;
@@ -32,6 +32,14 @@ let saveT = 0;
 function save() {
   clearTimeout(saveT);
   saveT = setTimeout(() => localStorage.setItem(KEY, JSON.stringify(store)), 250);
+}
+
+// Neo brutalism'e geçiş: eski tema seçimi bir kez yeni varsayılana taşınır.
+// Sonrasında ayarlardan tema değiştirilebilir.
+if (!localStorage.getItem('ky.brutal')) {
+  store.settings.theme = 'brutal';
+  try { localStorage.setItem('ky.brutal', '1'); } catch (e) { /* depolama kapalı */ }
+  save();
 }
 
 const P = id => store.progress[id];
@@ -119,7 +127,7 @@ function renderOrbitDock() {
     const title = store.unit === -1 ? 'Tüm dersler' : `Ünite ${store.unit + 1}`;
     info.innerHTML = `
       <div class="od-unit">${title} <span>· ${ids.length} kelime</span></div>
-      <div class="od-meta"><b style="color:var(--accent2)">${due}</b> bugün tekrar · <b style="color:var(--ok)">${learned}</b> öğrenildi</div>
+      <div class="od-meta"><b style="color:var(--accent2-ink, var(--accent2))">${due}</b> bugün tekrar · <b style="color:var(--ok-ink, var(--ok))">${learned}</b> öğrenildi</div>
       <div class="od-hint">${planet ? 'Gezegen dönüyor · bir karta dokun' : 'Desteden kart çek'} · <kbd>←</kbd><kbd>→</kbd> gezin · <kbd>Esc</kbd> bırak</div>`;
     $('#flipBtn').disabled = true;
   } else {
@@ -197,9 +205,9 @@ function showSummary() {
   $('#sumBody').innerHTML = `
     <div class="sum-ring" style="--p:${pct};--rc:${pct >= 50 ? 'var(--ok)' : 'var(--accent2)'}"><span>${pct}%</span></div>
     <div class="sum-grid">
-      <div><b style="color:var(--ok)">${ok}</b><span>biliyorum</span></div>
-      <div><b style="color:var(--bad)">${n - ok}</b><span>tekrar</span></div>
-      <div><b style="color:var(--accent)">${n}</b><span>kart</span></div>
+      <div><b style="color:var(--ok-ink, var(--ok))">${ok}</b><span>biliyorum</span></div>
+      <div><b style="color:var(--bad-ink, var(--bad))">${n - ok}</b><span>tekrar</span></div>
+      <div><b style="color:var(--accent-ink, var(--accent))">${n}</b><span>kart</span></div>
     </div>
     <p class="sum-note">Bildiğin kartlar bir üst kutuya taşındı; tekrar kartları yarın yeniden karşına çıkacak.</p>`;
   $('#summaryOverlay').hidden = false;
@@ -372,7 +380,7 @@ function renderUnits() {
     tile.innerHTML = `
       <button class="ut-main">
         <span class="ut-n">${String(ui + 1).padStart(2, '0')}</span>
-        <span class="ut-info"><b>${l}/20</b> öğrenildi · <i style="color:var(--accent2)">${due} tekrar</i></span>
+        <span class="ut-info"><b>${l}/20</b> öğrenildi · <i style="color:var(--accent2-ink, var(--accent2))">${due} tekrar</i></span>
         <span class="ut-bar"><i style="width:${(l / 20) * 100}%"></i></span>
       </button>
       <button class="ut-check ${store.unit === ui ? 'on' : ''}" title="Sadece bu dersin kelimelerini desteye koy">✓</button>`;
@@ -1094,6 +1102,87 @@ function setSound(on) {
 }
 
 // ── başlat ──
+// WebGL yoksa sahnenin yerine geçen sessiz nesne: çağrılar çökmez, site çalışır.
+function sceneStub() {
+  const noop = () => {};
+  return new Proxy({}, {
+    get(t, k) {
+      if (k === 'focusIndex') return null;
+      if (k === 'flipped') return false;
+      return noop;
+    }
+  });
+}
+
+// ── giriş animasyonu ──
+// Sahne ayrı bir belgede (intro.html) çalışır; buradaki katman yalnızca çerçeveyi ve
+// "GİR / Atla" düğmelerini taşır. Aynı oturumda yenilemede tekrar gösterilmez.
+function initIntro() {
+  const box = $('#intro');
+  if (!box) return;
+  const frame = $('#introFrame');
+  const note = $('#introNote');
+  let closed = false;
+  let done = () => {};
+  const finished = new Promise(r => { done = r; });
+
+  let seen = false;
+  try { seen = sessionStorage.getItem('ky.intro') === '1'; } catch (e) { /* depolama kapalı */ }
+  if (seen) { box.hidden = true; frame.src = 'about:blank'; done(); return finished; }
+
+  box.hidden = false;
+  document.body.classList.add('intro-on');
+  frame.src = frame.dataset.src || 'intro.html?intro=1';   // sahne yalnızca gösterilecekse yüklenir
+  const t0 = Date.now();
+  let ready = false;
+
+  const close = (remember = true) => {
+    if (closed) return;
+    closed = true;
+    box.hidden = true;
+    document.body.classList.remove('intro-on');
+    if (remember) { try { sessionStorage.setItem('ky.intro', '1'); } catch (e) { /* yok sayılır */ } }
+    frame.src = 'about:blank';   // sahneyi durdur: GPU ve bellek boşalsın
+    done();
+  };
+
+  $('#introEnter').onclick = () => { sfx.focus(); close(); };
+  $('#introSkip').onclick = () => { sfx.tick(); close(); };
+  addEventListener('message', e => {
+    if (e.data && e.data.type === 'ky-intro-ready') {
+      ready = true;
+      note.textContent = 'hazır · yolculuk başlıyor';
+      note.classList.add('ready');
+      const fb = $('#introFallback');
+      if (fb) fb.classList.add('done');   // kendi kendine dönen perde söner, sahne görünür
+    }
+  });
+
+  // Sahne bu cihazda kurulamazsa (WebGL yok, sürücü reddetti, aşırı yavaş):
+  // kullanıcıyı kara ekranda bırakmadan girişi kapat.
+  frame.addEventListener('load', () => {
+    try {
+      frame.contentWindow.addEventListener('error', () => {
+        if (closed || ready) return;
+        note.textContent = 'sahne bu cihazda açılamadı · yörüngeye geçiliyor';
+        setTimeout(() => close(true), 1800);
+      });
+    } catch (e) { /* çapraz kaynak */ }
+  });
+
+  // 18 s'de sahne hazır değilse kendiliğinden geç (aynı oturumda bir daha denenmez,
+  // yeni oturumda tekrar dener)
+  setTimeout(() => {
+    if (closed || ready) return;
+    note.textContent = 'sahne ağır açılıyor · yörüngeye geçiliyor';
+    close(true);
+  }, 18000);
+
+  addEventListener('keydown', e => { if (!closed && (e.key === 'Escape' || e.key === 'Enter')) close(); });
+  window.__introMs = () => Date.now() - t0;
+  return finished;
+}
+
 async function boot() {
   applyTheme();
   setSound(store.sound);
@@ -1101,8 +1190,21 @@ async function boot() {
   renderScopeLabel();
   try { await document.fonts.ready; } catch (e) { /* fontlar gelmese de devam */ }
 
-  scene = await createScene($('#scene'), store.settings);
-  scene.onPick(i => {
+  const introDone = initIntro();
+
+  // Giriş sahnesi kapanmadan 3B kart sahnesini kurma: iki ağır sahne GPU'yu paylaşmasın.
+  await introDone;
+
+  // Sahne kurulamazsa (WebGL yok ya da sürücü reddetti) site yine açılsın:
+  // okuma, ders, listeler ve istatistikler 3B sahne olmadan da kullanılabilir.
+  try {
+    scene = await createScene($('#scene'), store.settings);
+  } catch (e) {
+    scene = sceneStub();
+    document.body.classList.add('no-scene');
+    console.warn('3B sahne kurulamadı:', e && e.message);
+  }
+  if (scene) scene.onPick(i => {
     unlock();
     if (mode === 'orbit') {
       if (scene.focusIndex === i) { scene.flip(); sfx.flip(); }
