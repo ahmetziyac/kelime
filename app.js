@@ -1,6 +1,6 @@
 import { UNITS, POS_TR } from './data.js';
 import { READINGS } from './passages.js';
-import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=15';
+import { createScene, THEMES, SEM, BOX_COLORS } from './scene.js?v=26';
 import { unlock, setEnabled, sfx } from './audio.js?v=12';
 import { speakWord, speakPassage, stopPassage, onTts, getVoice, setVoice, getAuto, setAuto, VOICES, prefetchWord, prefetchPassage } from './speech.js?v=17';
 import { fetchMeaning, cachedMeaning } from './define.js?v=1';
@@ -1135,86 +1135,12 @@ function showNoScenePanel() {
   document.body.appendChild(panel);
 }
 
-// ── giriş animasyonu ──
-// Sahne ayrı bir belgede (intro.html) çalışır; buradaki katman yalnızca çerçeveyi ve
-// "GİR / Atla" düğmelerini taşır. Aynı oturumda yenilemede tekrar gösterilmez.
-function initIntro() {
-  const box = $('#intro');
-  if (!box) return;
-  const frame = $('#introFrame');
-  const note = $('#introNote');
-  let closed = false;
-  let done = () => {};
-  const finished = new Promise(r => { done = r; });
-
-  let seen = false;
-  try { seen = sessionStorage.getItem('ky.intro') === '1'; } catch (e) { /* depolama kapalı */ }
-  if (seen) { box.hidden = true; frame.src = 'about:blank'; done(); return finished; }
-
-  box.hidden = false;
-  document.body.classList.add('intro-on');
-  frame.src = frame.dataset.src || 'intro.html?intro=1';   // sahne yalnızca gösterilecekse yüklenir
-  const t0 = Date.now();
-  let ready = false;
-
-  const close = (remember = true) => {
-    if (closed) return;
-    closed = true;
-    box.hidden = true;
-    document.body.classList.remove('intro-on');
-    if (remember) { try { sessionStorage.setItem('ky.intro', '1'); } catch (e) { /* yok sayılır */ } }
-    frame.src = 'about:blank';   // sahneyi durdur: GPU ve bellek boşalsın
-    done();
-  };
-
-  $('#introEnter').onclick = () => { sfx.focus(); close(); };
-  $('#introSkip').onclick = () => { sfx.tick(); close(); };
-  addEventListener('message', e => {
-    if (e.data && e.data.type === 'ky-intro-ready') {
-      ready = true;
-      note.textContent = 'hazır · yolculuk başlıyor';
-      note.classList.add('ready');
-      const fb = $('#introFallback');
-      if (fb) fb.classList.add('done');   // kendi kendine dönen perde söner, sahne görünür
-    }
-  });
-
-  // Sahne bu cihazda kurulamazsa (WebGL yok, sürücü reddetti, aşırı yavaş):
-  // kullanıcıyı kara ekranda bırakmadan girişi kapat.
-  frame.addEventListener('load', () => {
-    try {
-      frame.contentWindow.addEventListener('error', () => {
-        if (closed || ready) return;
-        note.textContent = 'sahne bu cihazda açılamadı · yörüngeye geçiliyor';
-        setTimeout(() => close(true), 1800);
-      });
-    } catch (e) { /* çapraz kaynak */ }
-  });
-
-  // 18 s'de sahne hazır değilse kendiliğinden geç (aynı oturumda bir daha denenmez,
-  // yeni oturumda tekrar dener)
-  setTimeout(() => {
-    if (closed || ready) return;
-    note.textContent = 'sahne ağır açılıyor · yörüngeye geçiliyor';
-    close(true);
-  }, 18000);
-
-  addEventListener('keydown', e => { if (!closed && (e.key === 'Escape' || e.key === 'Enter')) close(); });
-  window.__introMs = () => Date.now() - t0;
-  return finished;
-}
-
 async function boot() {
   applyTheme();
   setSound(store.sound);
   updateStreakChip();
   renderScopeLabel();
   try { await document.fonts.ready; } catch (e) { /* fontlar gelmese de devam */ }
-
-  const introDone = initIntro();
-
-  // Giriş sahnesi kapanmadan 3B kart sahnesini kurma: iki ağır sahne GPU'yu paylaşmasın.
-  await introDone;
 
   // Sahne kurulamazsa (WebGL yok ya da sürücü reddetti) site yine açılsın:
   // okuma, ders, listeler ve istatistikler 3B sahne olmadan da kullanılabilir.

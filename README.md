@@ -8,8 +8,8 @@ Canlı: <https://kelime.diltura.com/>
 - **Kartlar** — üç boyutlu yörüngede dönen 30 ünite; karta tıkla, çevir, telaffuzu dinle.
 - **Okuma** — kitabın 30 metni; hedef kelimeler vurgulu, kelimeye tıkla-anlamı gör, cümle cümle dinle.
 - **Ders** — her ünite için 12 bölümlük Türkçe ders (tanıtım, paragraf çevirisi, kelime analizi, dil bilgisi odağı…). Bölümler sunucuda önceden üretilir ve önbelleğe alınır.
+- **Dayanıklılık** — WebGL yoksa uygulama boş ekran bırakmaz: yörünge yerine okumaya ve derse yönlendiren bir panel gösterilir.
 - **Arayüz** — neo-brutalist tasarım: kalın çerçeve, sert gölge, sıfır yuvarlak köşe, sarı/pembe/mavi vurgular. Tema listesinden diğer paletlere geçilebilir.
-- **Açılış** — `intro.html`: yedi iç içe dünyada sonsuz zoom yapan three.js sahnesi; altında Konya silueti. Sahne kurulamazsa brutalist perde devreye girer ve 18 saniye sonra uygulamaya geçilir.
 
 ## Yerel çalıştırma
 
@@ -35,5 +35,4 @@ npx wrangler dev --ip 127.0.0.1 --port 8787 --local
 
 ## Kaynaklar
 
-- Açılış sahnesi: [Ouroboros — RezAIT00/agent-demos](https://github.com/RezAIT00/agent-demos/tree/main/prompts/ouroboros/generations/sonnet-5.6-next-new-checkpoint) (three.js 0.170.0).
 - Yazı tipleri: Sora, Manrope (SIL Open Font License).

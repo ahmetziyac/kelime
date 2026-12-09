@@ -72,16 +72,31 @@ export function makeCardTexture(entry, unitIdx, face, theme, box, w = TEX_W, h =
   const T = THEMES[theme];
   // tasarım 512×704 koordinatlarında çizilir; küçük dokularda ölçeklenir
   const k = w / TEX_W;
+  // brutal: krem kart, sert çerçeve, sıfır yarıçap
+  const B = theme === 'brutal';
+  const R = B ? 0 : 40;
+  const PAPER = '#fffdf5';
+  const INK = B ? '#0b0b0b' : SEM.ink;
+  const BODY = B ? '#2b2b2b' : '#cdd6ee';
+  const BODY2 = B ? '#4a4740' : '#b9c3dd';
   if (k !== 1) x.scale(k, k);
   x.clearRect(0, 0, TEX_W, TEX_H);
 
-  const g = x.createLinearGradient(0, 0, TEX_W * 0.4, TEX_H);
-  g.addColorStop(0, T.cardA); g.addColorStop(1, T.cardB);
-  rr(x, 10, 10, TEX_W - 20, TEX_H - 20, 40);
-  x.fillStyle = g; x.fill();
+  if (B) {
+    x.fillStyle = T.accent;                       // sert sarı gölge
+    rr(x, 26, 26, TEX_W - 20, TEX_H - 20, 0); x.fill();
+    x.fillStyle = PAPER;
+    rr(x, 10, 10, TEX_W - 20, TEX_H - 20, 0); x.fill();
+  } else {
+    const g = x.createLinearGradient(0, 0, TEX_W * 0.4, TEX_H);
+    g.addColorStop(0, T.cardA); g.addColorStop(1, T.cardB);
+    rr(x, 10, 10, TEX_W - 20, TEX_H - 20, R);
+    x.fillStyle = g; x.fill();
+  }
 
+  if (!B) {
   x.save();
-  rr(x, 10, 10, TEX_W - 20, TEX_H - 20, 40);
+  rr(x, 10, 10, TEX_W - 20, TEX_H - 20, R);
   x.clip();
   const glow = x.createRadialGradient(TEX_W * 0.85, 0, 10, TEX_W * 0.85, 0, TEX_W * 0.9);
   glow.addColorStop(0, T.accent + '30'); glow.addColorStop(1, 'transparent');
@@ -90,78 +105,95 @@ export function makeCardTexture(entry, unitIdx, face, theme, box, w = TEX_W, h =
   glow2.addColorStop(0, T.accent3 + '22'); glow2.addColorStop(1, 'transparent');
   x.fillStyle = glow2; x.fillRect(0, 0, TEX_W, TEX_H);
   x.restore();
+  }
 
-  x.lineWidth = 3;
-  x.strokeStyle = T.accent + 'aa';
-  x.shadowColor = T.accent; x.shadowBlur = 18;
-  rr(x, 10, 10, TEX_W - 20, TEX_H - 20, 40); x.stroke();
+  x.lineWidth = B ? 10 : 3;
+  x.strokeStyle = B ? INK : T.accent + 'aa';
+  if (!B) { x.shadowColor = T.accent; x.shadowBlur = 18; }
+  rr(x, 10, 10, TEX_W - 20, TEX_H - 20, R); x.stroke();
   x.shadowBlur = 0;
 
   x.fillStyle = T.accent;
-  rr(x, 40, 44, 74, 8, 4); x.fill();
+  rr(x, 40, 44, 74, 8, B ? 0 : 4); x.fill();
 
   x.font = '700 24px Manrope';
-  x.fillStyle = SEM.muted;
+  x.fillStyle = B ? INK : SEM.muted;             // brutal: üst etiketi siyah
   x.textBaseline = 'middle';
   x.fillText(`ÜNİTE ${String(unitIdx + 1).padStart(2, '0')}`, 40, 92);
 
   for (let i = 0; i < 5; i++) {
     x.beginPath();
     x.arc(TEX_W - 52 - i * 26, 90, 8, 0, Math.PI * 2);
-    x.fillStyle = i < box ? BOX_COLORS[box - 1] : '#ffffff22';
+    x.fillStyle = i < box ? BOX_COLORS[box - 1] : (B ? '#0b0b0b33' : '#ffffff22');
     x.fill();
   }
 
   if (face === 0) {
     const s = fitFont(x, word, 'Sora', 700, 68, 30, TEX_W - 96);
     x.font = `700 ${s}px Sora`;
-    x.fillStyle = SEM.ink;
+    x.fillStyle = INK;
     x.textAlign = 'center';
-    x.shadowColor = T.accent; x.shadowBlur = 26;
+    if (!B) { x.shadowColor = T.accent; x.shadowBlur = 26; }
     x.fillText(word, TEX_W / 2, TEX_H * 0.44);
     x.shadowBlur = 0;
 
     const posTr = { n: 'isim', v: 'fiil', adj: 'sıfat', adv: 'zarf', prep: 'edat' }[pos] || pos;
     x.font = '600 26px Manrope';
     const pw = x.measureText(posTr).width + 44;
-    x.fillStyle = T.accent + '26';
-    rr(x, TEX_W / 2 - pw / 2, TEX_H * 0.53, pw, 46, 23); x.fill();
-    x.strokeStyle = T.accent + '66'; x.lineWidth = 2;
-    rr(x, TEX_W / 2 - pw / 2, TEX_H * 0.53, pw, 46, 23); x.stroke();
-    x.fillStyle = T.accent;
+    if (B) {
+      x.fillStyle = INK;
+      rr(x, TEX_W / 2 - pw / 2, TEX_H * 0.53, pw, 46, 0); x.fill();
+      x.fillStyle = PAPER;
+    } else {
+      x.fillStyle = T.accent + '26';
+      rr(x, TEX_W / 2 - pw / 2, TEX_H * 0.53, pw, 46, 23); x.fill();
+      x.strokeStyle = T.accent + '66'; x.lineWidth = 2;
+      rr(x, TEX_W / 2 - pw / 2, TEX_H * 0.53, pw, 46, 23); x.stroke();
+      x.fillStyle = T.accent;
+    }
     x.fillText(posTr, TEX_W / 2, TEX_H * 0.53 + 24);
 
     x.font = '500 24px Manrope';
-    x.fillStyle = SEM.muted;
+    x.fillStyle = B ? '#2b2b2b' : SEM.muted;
     x.fillText('çevirmek için tıkla', TEX_W / 2, TEX_H - 74);
     x.fillStyle = T.accent2;
-    rr(x, TEX_W / 2 - 40, TEX_H - 52, 80, 6, 3); x.fill();
+    rr(x, TEX_W / 2 - 40, TEX_H - 52, 80, 6, B ? 0 : 3); x.fill();
     x.textAlign = 'left';
   } else {
     x.textAlign = 'left';
     x.font = '700 22px Manrope';
-    x.fillStyle = T.accent2;
+    x.fillStyle = B ? INK : T.accent2;
     x.fillText('TÜRKÇE', 44, 150);
     const ts = fitFont(x, tr, 'Sora', 700, 44, 26, TEX_W - 88);
     x.font = `700 ${ts}px Sora`;
-    x.fillStyle = SEM.ink;
+    x.fillStyle = INK;
     let tl = wrap(x, tr, TEX_W - 88);
     let y = 196;
     for (const l of tl.slice(0, 3)) { x.fillText(l, 44, y); y += ts + 10; }
 
     y = Math.max(y + 18, 330);
-    x.strokeStyle = '#ffffff1e'; x.lineWidth = 2;
+    x.strokeStyle = B ? '#0b0b0b' : '#ffffff1e'; x.lineWidth = 2;
     x.beginPath(); x.moveTo(44, y - 24); x.lineTo(TEX_W - 44, y - 24); x.stroke();
-    x.font = '700 22px Manrope'; x.fillStyle = T.accent;
+    x.font = '700 22px Manrope';
+    if (B) {                                      // brutal: siyah yazı + sarı şerit
+      const lw = x.measureText('TANIM').width;
+      x.fillStyle = T.accent; rr(x, 36, y - 19, lw + 16, 34, 0); x.fill();
+      x.fillStyle = INK;
+    } else x.fillStyle = T.accent;
     x.fillText('TANIM', 44, y);
-    x.font = '500 27px Manrope'; x.fillStyle = '#cdd6ee';
+    x.font = '500 27px Manrope'; x.fillStyle = BODY;
     y += 42;
     for (const l of wrap(x, def, TEX_W - 88).slice(0, 3)) { x.fillText(l, 44, y); y += 36; }
 
     y += 22;
-    x.font = '700 22px Manrope'; x.fillStyle = T.accent3;
+    x.font = '700 22px Manrope';
+    if (B) {                                      // brutal: siyah yazı + pembe şerit
+      const lw = x.measureText('ÖRNEK').width;
+      x.fillStyle = T.accent2; rr(x, 36, y - 19, lw + 16, 34, 0); x.fill();
+      x.fillStyle = INK;
+    } else x.fillStyle = T.accent3;
     x.fillText('ÖRNEK', 44, y);
-    x.font = 'italic 500 26px Manrope'; x.fillStyle = '#b9c3dd';
+    x.font = 'italic 500 26px Manrope'; x.fillStyle = BODY2;
     y += 40;
     for (const l of wrap(x, '“' + ex + '”', TEX_W - 88).slice(0, 3)) { x.fillText(l, 44, y); y += 35; }
   }
@@ -178,13 +210,23 @@ export function makeBlankTexture(theme) {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 352;
   const x = c.getContext('2d');
-  const g = x.createLinearGradient(0, 0, 100, 352);
-  g.addColorStop(0, T.cardA); g.addColorStop(1, T.cardB);
-  rr(x, 5, 5, 246, 342, 20);
-  x.fillStyle = g; x.fill();
-  x.lineWidth = 2;
-  x.strokeStyle = T.accent + '66';
-  x.stroke();
+  if (theme === 'brutal') {
+    x.fillStyle = T.accent;
+    rr(x, 13, 13, 246, 342, 0); x.fill();
+    x.fillStyle = '#fffdf5';
+    rr(x, 5, 5, 246, 342, 0); x.fill();
+    x.lineWidth = 6;
+    x.strokeStyle = '#0b0b0b';
+    x.stroke();
+  } else {
+    const g = x.createLinearGradient(0, 0, 100, 352);
+    g.addColorStop(0, T.cardA); g.addColorStop(1, T.cardB);
+    rr(x, 5, 5, 246, 342, 20);
+    x.fillStyle = g; x.fill();
+    x.lineWidth = 2;
+    x.strokeStyle = T.accent + '66';
+    x.stroke();
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -195,7 +237,9 @@ export function makeBlankTexture(theme) {
 export async function createScene(canvas, initialSettings) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  // brutal: düz renk — ACES filmik eğrisi krem kâğıdı beyaza yıkıyor
+  const startBrutal = (initialSettings && initialSettings.theme) === 'brutal';
+  renderer.toneMapping = startBrutal ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
 
   const scene = new THREE.Scene();
@@ -218,7 +262,7 @@ export async function createScene(canvas, initialSettings) {
   const backUniforms = {
     cTop: { value: new THREE.Color(T.bg2) },
     cBot: { value: new THREE.Color(T.bg) },
-    cGlow: { value: new THREE.Color(T.accent) }
+    cGlow: { value: new THREE.Color(S.theme === 'brutal' ? '#000000' : T.accent) }
   };
   const backdrop = new THREE.Mesh(
     new THREE.SphereGeometry(80, 32, 24),
@@ -341,7 +385,9 @@ export async function createScene(canvas, initialSettings) {
       holder.add(pivot);
       const box = boxFn ? boxFn(item) : 0;
       // gezegende kartlar saydam değil: üst üste binen yüzler karışmaz, çizim hızlı kalır
-      const matOpts = layout === 'planet'
+      // brutal: kartlar opak (saydam yığılma beyazı patlatıyor)
+      const opaque = layout === 'planet' || S.theme === 'brutal';
+      const matOpts = opaque
         ? { map: blankTex, transparent: false, alphaTest: 0.45, depthWrite: true }
         : { map: blankTex, transparent: true };
       const fm = new THREE.MeshBasicMaterial({ ...matOpts });
@@ -547,19 +593,25 @@ export async function createScene(canvas, initialSettings) {
 
   function setTheme(id) {
     S.theme = id; T = THEMES[id] || THEMES.gece;
+    // brutal düz renk ister: ton eşlemesini kapat (three r160 programı kendi yeniler)
+    const brutalTheme = id === 'brutal';
+    renderer.toneMapping = brutalTheme ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     scene.fog.color.set(T.bg);
     backUniforms.cTop.value.set(T.bg2);
     backUniforms.cBot.value.set(T.bg);
-    backUniforms.cGlow.value.set(T.accent);
+    backUniforms.cGlow.value.set(brutalTheme ? '#000000' : T.accent);
     // yeni temada kart yüzleri yeniden üretilir; eski dokular bırakılır
     disposeFaces();
     if (blankTex) blankTex.dispose();
     blankTex = makeBlankTexture(id);
+    const opaqueNow = layout === 'planet' || brutalTheme;   // tema değişince malzeme saydamlığı da uyar
     cards.forEach(c => {
-      c.front.material.map = blankTex;
-      c.back.material.map = blankTex;
-      c.front.material.needsUpdate = true;
-      c.back.material.needsUpdate = true;
+      for (const m of [c.front.material, c.back.material]) {
+        m.map = blankTex;
+        m.transparent = !opaqueNow;
+        m.alphaTest = opaqueNow ? 0.45 : 0;
+        m.needsUpdate = true;
+      }
       c.faceKey = [null, null];
     });
   }
@@ -696,7 +748,7 @@ export async function createScene(canvas, initialSettings) {
     }
 
     // gezegen genel bakışta parlaklık geçişi kapalı: 600 kartta kare hızı için
-    const wantBloom = (S.bloom ?? 0.55) > 0.02 && !(layout === 'planet' && focusIndex == null);
+    const wantBloom = S.theme !== 'brutal' && (S.bloom ?? 0.55) > 0.02 && !(layout === 'planet' && focusIndex == null);
     if (bloom.enabled !== wantBloom) bloom.enabled = wantBloom;
 
     composer.render();
